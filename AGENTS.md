@@ -85,7 +85,8 @@ I-10 身份：禁止运行时隐式降级保证等级。校验失败即拒绝，
 | 做删除链路 | `docs/fr-12-04-cascading-erasure-design.md` | §5 十处、§6 加密擦除、§7 抑制清单 |
 | 查某条需求的确切措辞 | `docs/prd.md` | **只读该 FR 所在的那一行**，不要通读 |
 
-**不要读**：`docs/architecture-positioning.md` 的第 4~6 章（MCP / Agent 接入，Phase 3 内容）。
+**不要读**：`docs/architecture-positioning.md` 的第 4~6 章（MCP / Agent 接入，Phase 3 内容）；
+`business/` 下的全部内容（售前与竞品材料，人用，与实现无关）。
 
 ---
 
