@@ -84,7 +84,11 @@ def compose_admin_apps(apps: Mapping[str, ASGIApp]) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
+        method = scope.get("method", "GET")
         path = scope.get("path", "/")
+        if method == "GET" and path in {"/admin", "/admin/ui"}:
+            await _html(send, NAV_HTML)
+            return
         for matcher, sub_app in routes:
             if matcher(path):
                 await sub_app(scope, receive, send)
@@ -138,6 +142,59 @@ def create_admin_app(
     return compose_admin_apps(apps)
 
 
+async def _html(send: Send, content: str) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"text/html; charset=utf-8")],
+        }
+    )
+    await send({"type": "http.response.body", "body": content.encode("utf-8")})
+
+
+NAV_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>管理后台</title>
+<style>body{font-family:sans-serif;margin:16px;max-width:960px}
+section{margin:12px 0}li{margin:4px 0}
+code{background:#f4f4f4;padding:1px 4px}</style></head>
+<body>
+<h1>管理后台（FR-08）</h1>
+<p>统一管理面入口：以下页面与接口共享同一身份约定
+（<code>x-principal-id</code> / <code>x-roles</code> / <code>x-tenant-id</code>），
+管理动作不接受 Agent 执行。</p>
+<section>
+<h2>可视化页面</h2>
+<ul>
+  <li><a href="/admin/settings/retrieval/ui">检索与生成参数配置 / 术语表 / 灰度发布</a>
+      （<code>GET/PUT /admin/settings/retrieval</code>）</li>
+  <li><a href="/admin/usage/ui">用量分析看板</a>（<code>GET /admin/usage</code>）</li>
+  <li><a href="/v1/retrieval/diagnostics/ui">检索诊断面板</a>
+      （<code>POST /v1/retrieval/diagnostics</code>）</li>
+</ul>
+</section>
+<section>
+<h2>管理 API</h2>
+<ul>
+  <li><a href="/admin/sources">知识源管理</a>（<code>/admin/sources</code>）</li>
+  <li><a href="/admin/documents">文档管理与单篇重跑/一键屏蔽</a>
+      （<code>/admin/documents</code>）</li>
+  <li><a href="/admin/feedback">反馈处理</a>（<code>/admin/feedback</code>）</li>
+  <li><a href="/admin/curated-qa">精选问答管理</a>（<code>/admin/curated-qa</code>）</li>
+  <li><a href="/admin/monitor">系统监控</a>（<code>/admin/monitor</code>）</li>
+  <li><a href="/admin/knowledge-gaps">知识盲区报告</a>（<code>/admin/knowledge-gaps</code>）</li>
+  <li><a href="/admin/conflicts">冲突检测报告</a>（<code>/admin/conflicts</code>）</li>
+  <li>备份设置（<code>/admin/settings/backup</code>）</li>
+  <li>隐私设置（<code>/admin/settings/privacy</code>）</li>
+  <li>敏感词管理（<code>/admin/settings/content-safety</code>）</li>
+</ul>
+</section>
+</body>
+</html>
+"""
+
+
 async def _json(send: Send, status: int, payload: Mapping[str, object]) -> None:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     await send(
@@ -152,6 +209,7 @@ async def _json(send: Send, status: int, payload: Mapping[str, object]) -> None:
 
 __all__ = [
     "ASGIApp",
+    "NAV_HTML",
     "ROUTE_MATCHERS",
     "compose_admin_apps",
     "create_admin_app",
