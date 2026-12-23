@@ -1,6 +1,6 @@
 # 开发进度 / Development Progress
 
-> 更新于 **2026-12-23**，锚点提交 `217ab79`（`master`，工作区干净）。
+> 更新于 **2026-12-23**，锚点提交 `d02c3c9`（`master`，本次进度更新提交后领先该锚点 1 个提交，属预期）。
 > 本文件是面向人的进度总览；交接细节见 `.kb/checkpoint.md`，决策台账见 `.kb/decisions.md`。
 > 需求编号与优先级以 `docs/prd.md` 为准。
 
@@ -10,7 +10,9 @@
 | --- | --- |
 | 单元测试 | `511 passed, 2 skipped`（无需数据库） |
 | 集成测试 | `70 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
-| 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
+| 数据库 | 36 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
+| 覆盖率 | 组合覆盖率 **88%**（单测 + 集成；`coverage>=7.4` 已入 dev 依赖） |
+| 类型 / Lint | `mypy kb` 144 文件 0 error；`ruff check .` 全绿 |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
 | 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计、deployment 部署清单 |
 
@@ -20,7 +22,7 @@
 
 | 模块 | 覆盖需求 | 说明 |
 | --- | --- | --- |
-| 数据库与迁移 | TD-01 | `schema.sql` 31 表；`migrations/0002` 服务设置、`0003` 检索缓存表；规范化规则 `norm-v1` |
+| 数据库与迁移 | TD-01 | `schema.sql` + `migrations/0002`~`0010` 共 36 表；规范化规则 `norm-v1`；部署自检 `python -m kb.deploy_check` |
 | 身份与权限 | TD-03 / FR-06 | 权限求值纯函数（deny 优先、断开继承）、组展开、委派有效性；测试向量 31 条通过 |
 | 连接器与同步 | TD-02 / FR-01 | 连接器契约 11 条；本地文件夹连接器；全量/增量/删除传播；游标与 `sync_runs` |
 | 解析与索引 | FR-02/03 | 文本解析、规范化、切分（字符锚点）、向量化与向量库（Memory/Qdrant）、chunk 版本 |
@@ -60,10 +62,11 @@
 
 | 项 | 状态 | 备注 |
 | --- | --- | --- |
-| 管理面 UI 导航 | ✅ | 统一导航页 `/admin` 与 `/admin/ui` 列出配置页/用量页/诊断页与管理 API |
-| FR-08-11 灰度发布 | ✅ 检索/生成参数 | 管理配置页为单页 HTML，无独立前端工程 |
-| FR-05-10 多轮会话 | ✅ 基础能力 | 默认由调用方传 `history`；显式开启留存后服务端自动加载最近 10 轮 |
-| FR-04-01/02/03 语义质量 | ⚠️ 规则实现 | 无 LLM 语义理解；意图仅作匿名特征记录 |
+| FR-04-01/02/03 语义质量 | ⚠️ 规则实现 | 查询理解/改写/扩展为确定性规则，未接 LLM 语义理解 |
+| FR-14-10 未成年人与特殊场景 | ⏸ P2 | 需求未给具体策略，按用户要求暂不做 |
+| FR-07 真实渠道凭据联调 | ⚠️ 工具就绪 | webhook 解析/签名校验/主动回推 sender 与 `kb/channel_smoke.py` 已实现；真实平台凭据需客户提供后联调 |
+| 浏览器 E2E | ✅ 基础覆盖 | 门户首页历史/收藏渲染 + 门户/侧边栏点击提问交互已用 Chromium headless 验证；真实业务数据与更多交互未覆盖 |
+| 管理面各单页 UI | ✅ | 已提供统一导航页 `/admin`、`/admin/ui` 与统一 ASGI 入口；仍为单页 HTML，无独立前端工程 |
 
 ## 三、本轮（2026-12-23）新增
 
@@ -120,17 +123,21 @@
 **已知边界**
 
 - 两路召回为顺序 `await`（`HybridRecallBackend.search`）；BM25 在应用层打分，候选上限 5000（A-15）
-- 管理员配置页 / 诊断面板为单页 HTML，身份栏手填请求头；管理面各 app 未统一挂载
+- 管理面统一入口已提供（`build_admin_app_from_env`），但各单页 UI 仍为静态 HTML，身份栏手填请求头
 - 留存开关默认关闭；开启后原文才落库
+- FR-16-05 多副本并发租约 `PostgresSlotLeaseBackend` 每个租约占用一条数据库连接直到释放；查询侧容量以 load_per_core*100 近似
+- 浏览器 E2E 依赖本机 `~/.cache/ms-playwright` Chromium 与 Node，缺失时跳过
 
 **代码/环境小债**
 
-- `mypy kb` 全量通过（141 源文件，0 error）
+- `mypy kb` 全量通过（144 源文件，0 error）
 - `ruff check .` 全量通过（含既有测试 import 排序已修复）
+- 组合覆盖率 88%；新增模块覆盖以单测 + 集成测试验证
 - 本机未装 `psql` 客户端，`make schema-check` 在宿主 shell 失败（可用 `docker exec x-impulse-postgres-1 psql ...` 验证表数 36）
+- 生产升级需应用迁移 `0004`~`0010`，并运行 `DATABASE_URL=... python -m kb.deploy_check`
 
 ## 五、下一步候选（按建议顺序）
 
 1. Q-16 评测集到位后：标定融合权重、测双深度基线、决定是否启用重排
-2. FR-14-10 特殊场景（P2）按 PRD 优先级确认后再开；其余 Phase 2/3 预留项待定
-3. 其余 Phase 2/3 预留项按 PRD 优先级确认后再开
+2. 客户提供真实渠道凭据后按 `docs/deployment.md` 用 `python -m kb.channel_smoke --send` 联调
+3. FR-14-10 特殊场景（P2）按 PRD 优先级确认后再开；其余 Phase 2/3 预留项待定
