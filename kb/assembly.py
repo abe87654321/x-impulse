@@ -28,6 +28,7 @@ from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.governance.ai_compliance import AiComplianceService
+from kb.governance.ai_filing import AiFilingService, PostgresFilingSourceRepository
 from kb.governance.answer_explain import (
     AnswerExplainService,
     PostgresAnswerExplainRepository,
@@ -237,6 +238,11 @@ def build_admin_app_from_env(
         intervention=HumanInterventionService(
             PostgresTakedownRepository(resolved_dsn),
             settings=settings_store,
+            audit=audit_store,
+        ),
+        filing=AiFilingService(
+            settings_store,
+            PostgresFilingSourceRepository(resolved_dsn),
             audit=audit_store,
         ),
     )

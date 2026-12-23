@@ -19,6 +19,7 @@ from kb.api.admin_documents import DocumentAdminLike, create_admin_documents_app
 from kb.api.admin_eval import create_admin_eval_app
 from kb.api.admin_explain import create_admin_explain_app
 from kb.api.admin_feedback import create_admin_feedback_app
+from kb.api.admin_filing import create_admin_filing_app
 from kb.api.admin_gaps import create_admin_gaps_app
 from kb.api.admin_intervention import create_admin_intervention_app
 from kb.api.admin_monitor import create_admin_monitor_app
@@ -29,6 +30,7 @@ from kb.api.admin_settings import create_admin_settings_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
 from kb.api.admin_usage import create_admin_usage_app
 from kb.governance.ai_compliance import AiComplianceService
+from kb.governance.ai_filing import AiFilingService
 from kb.governance.answer_explain import AnswerExplainService
 from kb.governance.conflict_detection import ConflictDetectionService
 from kb.governance.content_safety import ContentSafetyService
@@ -84,6 +86,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("conflicts", _is_prefix("/admin/conflicts")),
     ("evaluation", _is_prefix("/admin/eval")),
     ("observability", _is_prefix("/admin/observability")),
+    ("filing", _is_prefix("/admin/compliance/filing")),
     ("compliance", _is_prefix("/admin/compliance")),
     ("explain", lambda p: p.startswith("/admin/answers/") and p.endswith("/explain")),
     ("intervention", _is_prefix("/admin/intervention")),
@@ -132,6 +135,7 @@ def create_admin_app(
     compliance: AiComplianceService | None = None,
     explain: AnswerExplainService | None = None,
     intervention: HumanInterventionService | None = None,
+    filing: AiFilingService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -169,6 +173,8 @@ def create_admin_app(
         apps["explain"] = create_admin_explain_app(explain)
     if intervention is not None:
         apps["intervention"] = create_admin_intervention_app(intervention)
+    if filing is not None:
+        apps["filing"] = create_admin_filing_app(filing)
     return compose_admin_apps(apps)
 
 
