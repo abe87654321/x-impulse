@@ -520,6 +520,78 @@ def test_chat_applies_managed_generation_params_online():
         _cleanup()
 
 
+def test_chat_applies_content_safety_policy_and_audits_hits():
+    from kb.governance.content_safety import ContentSafetyService
+    from kb.governance.settings_service import ROLE_SYSTEM_ADMIN
+    from kb.governance.settings_store import InMemorySettingsStore
+
+    citation = _citation()
+    sentence = BoundSentence(sentence_index=0, text="报销密码是 123。", citations=(citation,))
+
+    class _SensitiveAnswers(_Answers):
+        async def answer_with_evidence(self, ctx, question):  # noqa: ANN001, ANN201
+            return AnswerResult(
+                answer=Answer(
+                    text="报销密码是 123。",
+                    sentences=(sentence,),
+                    citations=(citation,),
+                    refused=False,
+                    refusal_reason=None,
+                ),
+                evidence=_evidence(),
+            )
+
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        settings = ContentSafetyService(InMemorySettingsStore())
+        asyncio.run(
+            settings.update_rules(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                [{"word": "报销", "strategy": "redact"}],
+                updated_by="admin",
+            )
+        )
+        service = ChatService(
+            _SensitiveAnswers(), audit=PostgresAuditStore(), content_safety=settings
+        )
+        result = asyncio.run(
+            service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive")
+        )
+        assert result.answer.text == "***密码是 123。"
+        assert result.answer.refused is False
+
+        asyncio.run(
+            settings.update_rules(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                [{"word": "密码", "strategy": "refuse"}],
+                updated_by="admin",
+            )
+        )
+        refused = asyncio.run(
+            service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive")
+        )
+        assert refused.answer.refused is True
+        assert refused.answer.refusal_reason == "sensitive_content"
+        assert refused.answer.citations == ()
+
+        logs = Database().fetch(
+            "SELECT payload FROM audit_log WHERE tenant_id = $1 AND category = 'answer' "
+            "ORDER BY log_id",
+            TENANT,
+        )
+        payloads = [json.dumps(row["payload"], ensure_ascii=False, default=str) for row in logs]
+        assert "报销" in payloads[0]
+        assert "密码" in payloads[1]
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(
