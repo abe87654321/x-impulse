@@ -114,8 +114,11 @@ class IndexingPipeline:
             errors=tuple(errors),
         )
 
-    async def index_ref(self, ref: DocumentRef) -> ReindexOutcome:
-        """索引单个文档。增量同步也走这里。"""
+    async def index_ref(self, ref: DocumentRef, *, force: bool = False) -> ReindexOutcome:
+        """索引单个文档。增量同步与管理面单篇重跑都走这里。
+
+        `force=True` 用于单篇重跑：跳过"内容未变"短路，强制重新切分索引。
+        """
         try:
             if await self._suppression.is_suppressed(
                 self._tenant_id,
@@ -132,7 +135,7 @@ class IndexingPipeline:
             existing = await self._store.get_document(
                 self._tenant_id, self._source_id, ref.external_id
             )
-            if existing is not None and existing.content_hash == digest:
+            if not force and existing is not None and existing.content_hash == digest:
                 return ReindexOutcome(status="skipped_unchanged")
 
             chunks = chunk_document(normalized, self._chunking, token_counter=self._token_counter)

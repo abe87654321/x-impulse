@@ -9,7 +9,10 @@ from kb.indexing.document_admin import (
     ChunkDetail,
     DocumentDetail,
     DocumentNotFoundError,
+    DocumentRerunResult,
     DocumentSummary,
+    RerunFailedError,
+    RerunUnavailableError,
 )
 
 
@@ -80,6 +83,26 @@ class _FakeAdmin:
             self.docs[k] = _summary(k, status="taken_down")
         return taken
 
+    async def rerun_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
+        del tenant_id
+        if doc_id not in self.docs:
+            raise DocumentNotFoundError(doc_id)
+        return DocumentRerunResult(
+            document=self.docs[doc_id], reindex_status="indexed"
+        )
+
+
+class _UnavailableRerunAdmin(_FakeAdmin):
+    async def rerun_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
+        del tenant_id, doc_id
+        raise RerunUnavailableError("no rerunner")
+
+
+class _FailingRerunAdmin(_FakeAdmin):
+    async def rerun_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
+        del tenant_id, doc_id
+        raise RerunFailedError("connector down")
+
 
 async def _call(app, method, path, *, headers=None, body=b""):
     sent: list[dict] = []
@@ -140,6 +163,39 @@ async def test_admin_documents_list_detail_and_takedown():
     assert status == 404
     status, _ = await _call(app, "POST", "/admin/documents/missing/takedown", headers=_headers())
     assert status == 404
+
+
+async def test_admin_documents_rerun_route_and_errors():
+    app = create_admin_documents_app(_FakeAdmin())
+    status, payload = await _call(
+        app, "POST", "/admin/documents/doc_1/rerun", headers=_headers()
+    )
+    assert status == 200
+    assert payload["rerun"]["status"] == "indexed"
+    assert payload["document"]["doc_id"] == "doc_1"
+
+    status, _ = await _call(
+        app, "POST", "/admin/documents/missing/rerun", headers=_headers()
+    )
+    assert status == 404
+
+    status, payload = await _call(
+        create_admin_documents_app(_UnavailableRerunAdmin()),
+        "POST",
+        "/admin/documents/doc_1/rerun",
+        headers=_headers(),
+    )
+    assert status == 503
+    assert payload["error"] == "rerun_unavailable"
+
+    status, payload = await _call(
+        create_admin_documents_app(_FailingRerunAdmin()),
+        "POST",
+        "/admin/documents/doc_1/rerun",
+        headers=_headers(),
+    )
+    assert status == 502
+    assert payload["error"] == "rerun_failed"
 
 
 async def test_admin_documents_auth_and_agent_restrictions():

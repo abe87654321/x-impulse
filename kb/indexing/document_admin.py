@@ -11,12 +11,21 @@ from dataclasses import dataclass
 import asyncpg
 
 from kb.database import dsn_from_env
+from kb.indexing.document_rerun import SingleDocumentRerunner
 from kb.indexing.vector_store import VectorStore
 from kb.retrieval.cache import QueryCache
 
 
 class DocumentNotFoundError(LookupError):
     """文档不存在。"""
+
+
+class RerunUnavailableError(RuntimeError):
+    """未装配单篇重跑器。"""
+
+
+class RerunFailedError(RuntimeError):
+    """单篇重跑失败。"""
 
 
 @dataclass(frozen=True)
@@ -88,6 +97,19 @@ class DocumentDetail:
         return data
 
 
+@dataclass(frozen=True)
+class DocumentRerunResult:
+    document: DocumentSummary
+    reindex_status: str
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "document": self.document.to_dict(),
+            "rerun": {"status": self.reindex_status, "error": self.error},
+        }
+
+
 _DOC_COLUMNS = """
 d.doc_id, d.tenant_id, d.source_id, d.external_id, d.title, d.status,
 d.audience, d.doc_type, d.department, d.version,
@@ -132,11 +154,13 @@ class DocumentAdminService:
         *,
         vector_store: VectorStore | None = None,
         query_cache: QueryCache | None = None,
+        rerunner: SingleDocumentRerunner | None = None,
         collection: str = "kb_chunks",
     ) -> None:
         self._dsn = dsn or dsn_from_env()
         self._vector_store = vector_store
         self._query_cache = query_cache
+        self._rerunner = rerunner
         self._collection = collection
 
     async def list_documents(
@@ -211,6 +235,39 @@ class DocumentAdminService:
             await conn.close()
         return [await self.takedown_document(tenant_id, str(row["doc_id"])) for row in rows]
 
+    async def rerun_document(self, tenant_id: str, doc_id: str) -> DocumentRerunResult:
+        """FR-08-02：重新从连接器拉取原文并重跑解析/切分/索引。"""
+        if self._rerunner is None:
+            raise RerunUnavailableError(doc_id)
+        conn = await asyncpg.connect(self._dsn)
+        try:
+            row = await conn.fetchrow(_GET_SQL, tenant_id, doc_id)
+            if row is None:
+                raise DocumentNotFoundError(doc_id)
+            chunk_rows = await conn.fetch(
+                "SELECT chunk_id FROM chunks WHERE tenant_id = $1 AND doc_id = $2",
+                tenant_id,
+                doc_id,
+            )
+        finally:
+            await conn.close()
+        outcome = await self._rerunner.rerun_document(
+            tenant_id, str(row["source_id"]), str(row["external_id"])
+        )
+        if outcome.status == "failed":
+            raise RerunFailedError(outcome.error or "rerun_failed")
+        if self._query_cache is not None:
+            for chunk_row in chunk_rows:
+                await self._query_cache.invalidate_chunk(tenant_id, str(chunk_row["chunk_id"]))
+        detail = await self.get_document(tenant_id, doc_id)
+        if detail is None:
+            raise DocumentNotFoundError(doc_id)
+        return DocumentRerunResult(
+            document=detail.summary,
+            reindex_status=outcome.status,
+            error=outcome.error,
+        )
+
     async def _purge_retrieval(self, tenant_id: str, doc_id: str, chunk_ids: list[str]) -> None:
         if self._vector_store is not None:
             await self._vector_store.delete_document(
@@ -265,5 +322,8 @@ __all__ = [
     "DocumentAdminService",
     "DocumentDetail",
     "DocumentNotFoundError",
+    "DocumentRerunResult",
     "DocumentSummary",
+    "RerunFailedError",
+    "RerunUnavailableError",
 ]

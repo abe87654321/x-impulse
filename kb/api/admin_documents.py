@@ -25,8 +25,12 @@ from kb.governance.settings_service import (
 from kb.indexing.document_admin import (
     DocumentDetail,
     DocumentNotFoundError,
+    DocumentRerunResult,
     DocumentSummary,
+    RerunFailedError,
+    RerunUnavailableError,
 )
+from kb.indexing.document_rerun import SourceDocumentNotFoundError
 
 Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -59,6 +63,8 @@ class DocumentAdminLike(Protocol):
     async def takedown_document(self, tenant_id: str, doc_id: str) -> DocumentSummary: ...
 
     async def takedown_source(self, tenant_id: str, source_id: str) -> list[DocumentSummary]: ...
+
+    async def rerun_document(self, tenant_id: str, doc_id: str) -> DocumentRerunResult: ...
 
 
 def create_admin_documents_app(
@@ -120,6 +126,15 @@ def create_admin_documents_app(
             if (
                 method == "POST"
                 and path.startswith("/admin/documents/")
+                and path.endswith("/rerun")
+            ):
+                doc_id = path[len("/admin/documents/") : -len("/rerun")]
+                result = await admin.rerun_document(tenant_id, doc_id)
+                await _json(send, 200, result.to_dict())
+                return
+            if (
+                method == "POST"
+                and path.startswith("/admin/documents/")
                 and path.endswith("/takedown")
             ):
                 doc_id = path[len("/admin/documents/") : -len("/takedown")]
@@ -144,8 +159,12 @@ def create_admin_documents_app(
                 await _json(send, 200, {"documents": [doc.to_dict() for doc in taken]})
                 return
             await _json(send, 404, {"error": "not_found"})
-        except DocumentNotFoundError:
+        except (DocumentNotFoundError, SourceDocumentNotFoundError):
             await _json(send, 404, {"error": "document_not_found"})
+        except RerunUnavailableError:
+            await _json(send, 503, {"error": "rerun_unavailable"})
+        except RerunFailedError as exc:
+            await _json(send, 502, {"error": "rerun_failed", "message": str(exc)})
         except ValueError:
             await _json(send, 400, {"error": "invalid_request"})
 
