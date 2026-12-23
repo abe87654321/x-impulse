@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from kb.api.admin_deletion import create_admin_deletion_app
 from kb.api.admin_traces import create_admin_traces_app
@@ -13,16 +14,14 @@ from kb.governance.deletion_observability import (
 )
 from kb.governance.tracing import (
     InMemoryTraceStore,
-    QueryTrace,
     QueryTracer,
     TraceQueryService,
 )
-from datetime import UTC, datetime
 
 
 class _DeletionRepo:
-    async def load(self, tenant_id: str, *, window_minutes: int):  # noqa: ANN201
-        del tenant_id, window_minutes
+    async def load(self, tenant_id: str, *, since):  # noqa: ANN001, ANN201
+        del tenant_id, since
         return DeletionObservabilityReport(
             locations=(
                 LocationMetric(

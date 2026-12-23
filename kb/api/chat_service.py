@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from kb.governance.human_intervention import HumanInterventionService
     from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
+    from kb.governance.tracing import QueryTrace, QueryTracer
 
 _SESSION_SQL = """
 INSERT INTO sessions (session_id, tenant_id, principal_id, channel)
@@ -149,6 +150,7 @@ class ChatService:
         curated_qa: CuratedQaService | None = None,
         ai_compliance: AiComplianceService | None = None,
         human_intervention: HumanInterventionService | None = None,
+        tracer: QueryTracer | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -167,6 +169,7 @@ class ChatService:
         self._curated_qa = curated_qa
         self._ai_compliance = ai_compliance
         self._human_intervention = human_intervention
+        self._tracer = tracer
 
     async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
         if self._content_safety is None:
@@ -189,6 +192,42 @@ class ChatService:
                 tenant_id, default=self._retain_raw_questions
             )
         return self._retain_raw_questions
+
+    def _start_trace(
+        self,
+        ctx: DelegationContext,
+        tenant_id: str,
+        query_id: str,
+        channel: str,
+    ) -> QueryTrace | None:
+        if self._tracer is None:
+            return None
+        return self._tracer.start(
+            tenant_id=tenant_id,
+            query_id=query_id,
+            channel=channel,
+            principal_id=ctx.principal.id if ctx.principal else None,
+            actor_id=ctx.actor.id if ctx.actor else None,
+        )
+
+    async def _finish_trace(
+        self,
+        trace: QueryTrace | None,
+        answer: Answer,
+        *,
+        source: str,
+        evidence_count: int = 0,
+    ) -> None:
+        if trace is None or self._tracer is None:
+            return
+        await self._tracer.finish(
+            trace,
+            outcome="refused" if answer.refused else "answered",
+            refusal_reason=answer.refusal_reason,
+            source=source,
+            citation_count=len(answer.citations),
+            evidence_count=evidence_count,
+        )
 
     async def _disabled_qa(self, tenant_id: str, question: str) -> str | None:
         if self._human_intervention is None:
@@ -282,6 +321,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
+        trace = self._start_trace(ctx, tenant_id, query_id, channel)
+        rewrite_started = time.monotonic()
         retain = await self._retain_enabled(tenant_id)
         if not history and retain:
             history = await self._load_history(ctx, tenant_id, session)
@@ -289,6 +330,8 @@ class ChatService:
         rewritten = rewrite_query(understanding.normalized, history=history)
         glossary = await self._resolve_glossary(ctx, tenant_id)
         expanded = expand_query(rewritten.rewritten, glossary)
+        if trace is not None:
+            trace.add_span("rewrite", (time.monotonic() - rewrite_started) * 1000)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -312,7 +355,7 @@ class ChatService:
                 refusal_reason="qa_disabled",
             )
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -328,6 +371,7 @@ class ChatService:
                 source="qa_disabled",
             )
             await self._record_disabled_qa(ctx, tenant_id, query_id, disabled_keyword)
+            await self._finish_trace(trace, answer, source="qa_disabled")
             return ChatResult(
                 session_id=session,
                 query_id=query_id,
@@ -345,7 +389,7 @@ class ChatService:
                 refusal_reason="forbidden_topic",
             )
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -361,6 +405,7 @@ class ChatService:
                 source="forbidden_topic",
             )
             await self._record_forbidden(ctx, tenant_id, query_id, blocked_topic)
+            await self._finish_trace(trace, answer, source="forbidden_topic")
             return ChatResult(
                 session_id=session,
                 query_id=query_id,
@@ -379,7 +424,7 @@ class ChatService:
                 answer = replace(answer, text=answer.text + "\n" + label)
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -395,6 +440,7 @@ class ChatService:
                 sensitive_hits=sensitive_hits,
                 source="curated_qa",
             )
+            await self._finish_trace(trace, answer, source="curated_qa")
             return ChatResult(
                 session_id=session,
                 query_id=query_id,
@@ -404,11 +450,18 @@ class ChatService:
 
         generation = await self._resolve_generation_params(ctx, tenant_id)
         started = time.monotonic()
+        retrieve_started = time.monotonic()
         token = set_generation_params(generation)
         try:
             result = await self._answers.answer_with_evidence(ctx, expanded.expanded)
         finally:
             reset_generation_params(token)
+        if trace is not None:
+            trace.add_span(
+                "retrieve_generate",
+                (time.monotonic() - retrieve_started) * 1000,
+                {"evidence_count": len(result.evidence)},
+            )
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
@@ -417,7 +470,9 @@ class ChatService:
         label = await self._aigc_label_text(tenant_id)
         if label and not answer.refused:
             answer = replace(answer, text=answer.text + "\n" + label)
-        await self._persist_answer(tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None)
+        await self._persist_answer(
+            tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None, trace=trace
+        )
         await self._index_answer(tenant_id, answer_id, answer)
         self._record_usage(ctx, tenant_id, answer)
         await self._audit_events(
@@ -430,6 +485,9 @@ class ChatService:
             answer,
             raw_retained=retain,
             sensitive_hits=sensitive_hits,
+        )
+        await self._finish_trace(
+            trace, answer, source="retrieval", evidence_count=len(result.evidence)
         )
         return ChatResult(session_id=session, query_id=query_id, answer_id=answer_id, answer=answer)
 
@@ -456,6 +514,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
+        trace = self._start_trace(ctx, tenant_id, query_id, channel)
+        rewrite_started = time.monotonic()
         retain = await self._retain_enabled(tenant_id)
         if not history and retain:
             history = await self._load_history(ctx, tenant_id, session)
@@ -463,6 +523,8 @@ class ChatService:
         rewritten = rewrite_query(understanding.normalized, history=history)
         glossary = await self._resolve_glossary(ctx, tenant_id)
         expanded = expand_query(rewritten.rewritten, glossary)
+        if trace is not None:
+            trace.add_span("rewrite", (time.monotonic() - rewrite_started) * 1000)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -486,7 +548,7 @@ class ChatService:
                 refusal_reason="qa_disabled",
             )
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -502,6 +564,7 @@ class ChatService:
                 source="qa_disabled",
             )
             await self._record_disabled_qa(ctx, tenant_id, query_id, disabled_keyword)
+            await self._finish_trace(trace, answer, source="qa_disabled")
             yield ChatStreamEvent(kind="refusal", text=answer.text)
             yield ChatStreamEvent(
                 kind="done",
@@ -523,7 +586,7 @@ class ChatService:
                 refusal_reason="forbidden_topic",
             )
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -539,6 +602,7 @@ class ChatService:
                 source="forbidden_topic",
             )
             await self._record_forbidden(ctx, tenant_id, query_id, blocked_topic)
+            await self._finish_trace(trace, answer, source="forbidden_topic")
             yield ChatStreamEvent(kind="refusal", text=answer.text)
             yield ChatStreamEvent(
                 kind="done",
@@ -608,7 +672,7 @@ class ChatService:
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -624,6 +688,7 @@ class ChatService:
                 sensitive_hits=tuple(dict.fromkeys(sensitive_hits)),
                 source="curated_qa",
             )
+            await self._finish_trace(trace, answer, source="curated_qa")
             yield ChatStreamEvent(
                 kind="done",
                 session_id=session,
@@ -638,7 +703,14 @@ class ChatService:
         rules = await self._resolve_content_rules(tenant_id)
         token = set_generation_params(generation)
         try:
+            retrieve_started = time.monotonic()
             prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
+            if trace is not None:
+                trace.add_span(
+                    "retrieve_generate",
+                    (time.monotonic() - retrieve_started) * 1000,
+                    {"evidence_count": len(prepared.evidence)},
+                )
             signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
             if signal.alert and self._limiter.config.slowdown_seconds:
                 await asyncio.sleep(self._limiter.config.slowdown_seconds)
@@ -709,7 +781,7 @@ class ChatService:
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
-                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=ttft_ms
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=ttft_ms, trace=trace
             )
             await self._index_answer(tenant_id, answer_id, answer)
             self._record_usage(ctx, tenant_id, answer)
@@ -723,6 +795,9 @@ class ChatService:
                 answer,
                 raw_retained=retain,
                 sensitive_hits=tuple(dict.fromkeys(sensitive_hits)),
+            )
+            await self._finish_trace(
+                trace, answer, source="retrieval", evidence_count=len(prepared.evidence)
             )
             yield ChatStreamEvent(
                 kind="done",
@@ -803,7 +878,9 @@ class ChatService:
         latency_ms: int,
         *,
         ttft_ms: int | None,
+        trace: QueryTrace | None = None,
     ) -> None:
+        persist_started = time.monotonic()
         conn = await asyncpg.connect(self._dsn)
         try:
             async with conn.transaction():
@@ -840,6 +917,8 @@ class ChatService:
                     )
         finally:
             await conn.close()
+        if trace is not None:
+            trace.add_span("persist", (time.monotonic() - persist_started) * 1000)
 
     def _record_usage(self, ctx: DelegationContext, tenant_id: str, answer: Answer) -> None:
         self._meter.record(

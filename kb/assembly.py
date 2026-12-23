@@ -39,6 +39,10 @@ from kb.governance.conflict_detection import (
 )
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService, PostgresCuratedQaRepository
+from kb.governance.deletion_observability import (
+    DeletionObservabilityService,
+    PostgresDeletionObservabilityRepository,
+)
 from kb.governance.evaluation_ops import (
     EvaluationRunner,
     EvaluationService,
@@ -64,6 +68,12 @@ from kb.governance.settings_store import PostgresSettingsStore
 from kb.governance.system_monitor import (
     PostgresSystemMonitorRepository,
     SystemMonitorService,
+)
+from kb.governance.tracing import (
+    PostgresTraceStore,
+    QueryTracer,
+    StructuredLogLogger,
+    TraceQueryService,
 )
 from kb.governance.usage_analytics import (
     PostgresUsageAnalyticsRepository,
@@ -188,6 +198,10 @@ def build_chat_service_from_env(
             settings=settings_store,
             audit=audit_store,
         ),
+        tracer=QueryTracer(
+            store=PostgresTraceStore(resolved_dsn),
+            logger=StructuredLogLogger(),
+        ),
     )
 
 
@@ -244,6 +258,10 @@ def build_admin_app_from_env(
             settings_store,
             PostgresFilingSourceRepository(resolved_dsn),
             audit=audit_store,
+        ),
+        traces=TraceQueryService(PostgresTraceStore(resolved_dsn)),
+        deletion=DeletionObservabilityService(
+            PostgresDeletionObservabilityRepository(resolved_dsn)
         ),
     )
 

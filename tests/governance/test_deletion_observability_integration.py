@@ -14,7 +14,6 @@ from kb.governance.deletion_observability import (
 )
 from kb.governance.tracing import (
     PostgresTraceStore,
-    QueryTrace,
     QueryTracer,
     TraceQueryService,
 )
@@ -80,19 +79,21 @@ def test_postgres_trace_store_and_deletion_observability():
                  status, attempts, logical_completed_at, physical_completed_at, last_error)
             VALUES
                 ('sc_1', $1, 'req_15', 'vector', 'doc_1', 'purge', 'PHYSICAL_DONE', 1,
-                 $2, $2 + interval '10 milliseconds', NULL),
+                 $2::timestamptz, $2::timestamptz + interval '10 milliseconds', NULL),
                 ('sc_2', $1, 'req_15', 'backup', 'doc_1', 'crypto_shred', 'FAILED', 3,
                  NULL, NULL, 'timeout')
             """,
             TENANT, now,
         )
         db.execute(
-            "INSERT INTO restriction_holds (hold_id, tenant_id, location_type, location_id, reason) "
+            "INSERT INTO restriction_holds "
+            "(hold_id, tenant_id, location_type, location_id, reason) "
             "VALUES ('hold_15', $1, 'document', 'doc_1', 'legal_hold')",
             TENANT,
         )
         db.execute(
-            "INSERT INTO suppression_list (suppression_id, tenant_id, scope_type, scope_key, reason) "
+            "INSERT INTO suppression_list "
+            "(suppression_id, tenant_id, scope_type, scope_key, reason) "
             "VALUES ('sup_15', $1, 'document', 'k', 'erasure')",
             TENANT,
         )

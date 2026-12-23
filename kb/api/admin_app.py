@@ -15,6 +15,7 @@ from kb.api.admin_compliance import create_admin_compliance_app
 from kb.api.admin_conflicts import create_admin_conflicts_app
 from kb.api.admin_content_safety import create_admin_content_safety_app
 from kb.api.admin_curated_qa import create_admin_curated_qa_app
+from kb.api.admin_deletion import create_admin_deletion_app
 from kb.api.admin_documents import DocumentAdminLike, create_admin_documents_app
 from kb.api.admin_eval import create_admin_eval_app
 from kb.api.admin_explain import create_admin_explain_app
@@ -28,6 +29,7 @@ from kb.api.admin_privacy import create_admin_privacy_app
 from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_settings import create_admin_settings_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
+from kb.api.admin_traces import create_admin_traces_app
 from kb.api.admin_usage import create_admin_usage_app
 from kb.governance.ai_compliance import AiComplianceService
 from kb.governance.ai_filing import AiFilingService
@@ -35,6 +37,7 @@ from kb.governance.answer_explain import AnswerExplainService
 from kb.governance.conflict_detection import ConflictDetectionService
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService
+from kb.governance.deletion_observability import DeletionObservabilityService
 from kb.governance.evaluation_ops import EvaluationService
 from kb.governance.feedback import FeedbackService
 from kb.governance.human_intervention import HumanInterventionService
@@ -44,6 +47,7 @@ from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
 from kb.governance.system_monitor import SystemMonitorService
+from kb.governance.tracing import TraceQueryService
 from kb.governance.usage_analytics import UsageAnalyticsService
 
 Receive = Callable[[], Awaitable[dict[str, Any]]]
@@ -90,6 +94,8 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("compliance", _is_prefix("/admin/compliance")),
     ("explain", lambda p: p.startswith("/admin/answers/") and p.endswith("/explain")),
     ("intervention", _is_prefix("/admin/intervention")),
+    ("traces", _is_prefix("/admin/traces")),
+    ("deletion", _is_prefix("/admin/deletion")),
 )
 
 
@@ -136,6 +142,8 @@ def create_admin_app(
     explain: AnswerExplainService | None = None,
     intervention: HumanInterventionService | None = None,
     filing: AiFilingService | None = None,
+    traces: TraceQueryService | None = None,
+    deletion: DeletionObservabilityService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -175,6 +183,10 @@ def create_admin_app(
         apps["intervention"] = create_admin_intervention_app(intervention)
     if filing is not None:
         apps["filing"] = create_admin_filing_app(filing)
+    if traces is not None:
+        apps["traces"] = create_admin_traces_app(traces)
+    if deletion is not None:
+        apps["deletion"] = create_admin_deletion_app(deletion)
     return compose_admin_apps(apps)
 
 

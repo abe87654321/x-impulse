@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Protocol
 
+from kb.audit.writer import AuditEvent, AuditStore
 from kb.indexing.ids import chunk_id as make_chunk_id
 from kb.indexing.ids import document_id as make_document_id
 from kb.indexing.models import (
@@ -79,6 +80,7 @@ class IndexingPipeline:
         subject_indexer: SubjectIndexer | None = None,
         raw_store: RawObjectStore | None = None,
         authorization: SourceAuthorizationChecker | None = None,
+        audit: AuditStore | None = None,
     ) -> None:
         self._connector = connector
         self._store = store
@@ -92,6 +94,21 @@ class IndexingPipeline:
         self._subject_indexer = subject_indexer
         self._raw_store = raw_store
         self._authorization = authorization
+        self._audit = audit
+
+    async def _record_suppression(self, scope_type: str, target_id: str) -> None:
+        if self._audit is None:
+            return
+        await self._audit.append(
+            AuditEvent(
+                category="security",
+                action="suppression_hit",
+                tenant_id=self._tenant_id,
+                target_type=scope_type,
+                target_id=target_id,
+                payload={"source_id": self._source_id},
+            )
+        )
 
     async def _ensure_authorized(self) -> None:
         if self._authorization is None:
@@ -141,6 +158,9 @@ class IndexingPipeline:
                 "document",
                 document_scope_key(self._source_id, ref.external_id),
             ):
+                await self._record_suppression(
+                    "document", document_scope_key(self._source_id, ref.external_id)
+                )
                 return ReindexOutcome(status="suppressed")
 
             raw = await self._connector.fetch_content(ref)
@@ -187,6 +207,7 @@ class IndexingPipeline:
             if await self._suppression.is_suppressed(
                 self._tenant_id, "chunk_hash", chunk.content_hash
             ):
+                await self._record_suppression("chunk_hash", chunk.content_hash)
                 continue
             kept.append(chunk)
         return kept
