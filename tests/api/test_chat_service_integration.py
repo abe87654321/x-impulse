@@ -274,6 +274,36 @@ def test_chat_query_understanding_normalizes_and_records_anonymous_features():
         _cleanup()
 
 
+def test_chat_rewrites_follow_up_with_supplied_history():
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        answers = _RecordingAnswers()
+        service = ChatService(answers)
+        result = asyncio.run(
+            service.ask(
+                _ctx(),
+                TENANT,
+                "那国际差旅呢",
+                session_id="sess_rewrite",
+                history=["我们的报销标准是什么？"],
+            )
+        )
+
+        assert answers.questions == ["国际差旅的报销标准是什么"]
+        query = Database().fetch(
+            "SELECT raw_text, rewritten_text FROM queries WHERE query_id = $1",
+            result.query_id,
+        )[0]
+        assert query["raw_text"] is None
+        assert query["rewritten_text"] is None
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(

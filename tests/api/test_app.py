@@ -13,10 +13,14 @@ from kb.governance.rate_limit import RateDecision, RateLimited
 class _FakeService:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str | None]] = []
+        self.histories: list[list[str]] = []
         self.rate_limit: RateDecision | None = None
 
-    async def ask(self, ctx, tenant_id, question, *, session_id=None, channel="api"):
+    async def ask(
+        self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()
+    ):
         self.calls.append((ctx.principal.id if ctx.principal else "", tenant_id, session_id))
+        self.histories.append(list(history))
         if self.rate_limit is not None:
             raise RateLimited(self.rate_limit)
         answer = Answer(
@@ -33,8 +37,11 @@ class _FakeService:
             answer=answer,
         )
 
-    async def ask_stream(self, ctx, tenant_id, question, *, session_id=None, channel="api"):
+    async def ask_stream(
+        self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()
+    ):
         self.calls.append((ctx.principal.id if ctx.principal else "", tenant_id, session_id))
+        self.histories.append(list(history))
         if self.rate_limit is not None:
             raise RateLimited(self.rate_limit)
         yield ChatStreamEvent(kind="sentence", text="事实句。", sentence_index=0)
@@ -110,6 +117,25 @@ async def test_ask_returns_answer_and_passes_identity():
     assert payload["refused"] is True
     assert payload["query_id"] == "qry_1"
     assert service.calls == [("alice", "t1", "sess_1")]
+
+
+async def test_ask_passes_history_to_service():
+    service = _FakeService()
+    status, _ = await _call(
+        create_app(service),
+        "POST",
+        "/v1/ask",
+        headers={"x-principal-id": "alice"},
+        body=json.dumps(
+            {
+                "tenant_id": "t1",
+                "question": "那国际差旅呢",
+                "history": ["我们的报销标准是什么？"],
+            }
+        ).encode(),
+    )
+    assert status == 200
+    assert service.histories == [["我们的报销标准是什么？"]]
 
 
 async def test_invalid_body_is_400():
