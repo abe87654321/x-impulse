@@ -12,7 +12,7 @@ import os
 
 import asyncpg
 
-DEFAULT_DSN = "postgresql://kb:dev@localhost/kb"
+DEFAULT_DSN = "postgresql://kb:dev@localhost:5433/kb"
 
 
 def dsn_from_env() -> str:

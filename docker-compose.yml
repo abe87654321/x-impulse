@@ -1,12 +1,12 @@
 # 开发环境。生产部署另有编排，不用这份。
 services:
   postgres:
-    image: postgres:15
+    image: postgres:17-alpine
     environment:
       POSTGRES_USER: kb
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: kb
-    ports: ["5432:5432"]
+    ports: ["5433:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       # schema.sql 首次启动自动执行

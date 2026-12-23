@@ -23,9 +23,11 @@ from kb.compliance.kms_vault import build_kms_from_env
 from kb.compliance.pii import subject_key
 from kb.compliance.restriction import RestrictionService
 from kb.compliance.subject_index import PostgresSubjectIndexer
-from kb.database import dsn_from_env
+from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.governance.settings_store import PostgresSettingsStore
+from kb.identity.repository import DEFAULT_TENANT
+from kb.indexing.embedding import build_embedder_from_env
 from kb.indexing.raw_store import RawObjectStore, build_raw_store_from_env
 from kb.indexing.store import PostgresDocumentStore
 from kb.indexing.vector_store import (
@@ -34,6 +36,8 @@ from kb.indexing.vector_store import (
     VectorStore,
 )
 from kb.retrieval.cache import build_query_cache_from_env
+from kb.retrieval.models import RetrievalConfig
+from kb.retrieval.pg_adapters import HybridRetrievalService
 
 
 def build_subject_indexer_from_env(
@@ -67,6 +71,28 @@ def build_vector_store_from_env(
     if provider == "qdrant":
         return QdrantVectorStore(env.get("KB_QDRANT_URL") or "http://localhost:6333")
     raise ValueError(f"未知 KB_VECTOR_STORE：{provider}")
+
+
+def build_hybrid_retrieval_service_from_env(
+    *,
+    dsn: str | None = None,
+    tenant_id: str = DEFAULT_TENANT,
+    collection: str | None = None,
+    config: RetrievalConfig | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> HybridRetrievalService:
+    """装配异步混合检索服务：检索缓存与删除链路共用 `KB_QUERY_CACHE` 选择。"""
+    env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
+    return HybridRetrievalService(
+        Database(resolved_dsn),
+        build_vector_store_from_env(env),
+        build_embedder_from_env(env),
+        tenant_id=tenant_id,
+        collection=collection or env.get("KB_COLLECTION") or "kb_chunks",
+        config=config,
+        cache=build_query_cache_from_env(resolved_dsn, env),
+    )
 
 
 def build_chat_service_from_env(
@@ -161,6 +187,7 @@ __all__ = [
     "build_catalog_dependencies_from_env",
     "build_chat_service_from_env",
     "build_document_erasure_service_from_env",
+    "build_hybrid_retrieval_service_from_env",
     "build_key_manager_from_env",
     "build_raw_store",
     "build_subject_indexer_from_env",

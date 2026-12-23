@@ -9,6 +9,7 @@ from kb.assembly import (
     build_app_from_env,
     build_chat_service_from_env,
     build_document_erasure_service_from_env,
+    build_hybrid_retrieval_service_from_env,
     build_key_manager_from_env,
     build_subject_indexer_from_env,
     build_vector_store_from_env,
@@ -18,8 +19,10 @@ from kb.compliance.kms import KmsKeyManager
 from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.indexing.vector_store import InMemoryVectorStore, QdrantVectorStore
 from kb.retrieval.cache import InMemoryQueryCache, PostgresQueryCache, build_query_cache_from_env
+from kb.retrieval.models import RetrievalConfig
+from kb.retrieval.pg_adapters import HybridRetrievalService
 
-DSN = "postgresql://kb:dev@localhost/kb"
+DSN = "postgresql://kb:dev@localhost:5433/kb"
 
 
 class _Answers:
@@ -93,3 +96,18 @@ def test_query_cache_selection():
     )
     with pytest.raises(ValueError):
         build_query_cache_from_env(DSN, {"KB_QUERY_CACHE": "unknown"})
+
+
+def test_hybrid_retrieval_service_wires_configured_query_cache():
+    config = RetrievalConfig(audience_allowlist=frozenset({"internal_only"}))
+    base_env = {"KB_EMBEDDER": "hashing"}
+
+    local = build_hybrid_retrieval_service_from_env(dsn=DSN, config=config, environ=base_env)
+    assert isinstance(local, HybridRetrievalService)
+    assert isinstance(local._retriever.cache, InMemoryQueryCache)
+
+    shared = build_hybrid_retrieval_service_from_env(
+        dsn=DSN, config=config, environ={**base_env, "KB_QUERY_CACHE": "postgres"}
+    )
+    assert isinstance(shared, HybridRetrievalService)
+    assert isinstance(shared._retriever.cache, PostgresQueryCache)

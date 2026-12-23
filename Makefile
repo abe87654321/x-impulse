@@ -35,7 +35,7 @@ test-unit: ## 单元测试（不需要数据库）
 	pytest -m "not integration" -v
 
 test-int: ## 集成测试（需要数据库）
-	DATABASE_URL=postgresql://kb:dev@localhost/kb pytest -m integration -v
+	DATABASE_URL=postgresql://kb:dev@localhost:5433/kb pytest -m integration -v
 
 lint: ## ruff 检查
 	ruff check .
@@ -45,7 +45,7 @@ typecheck: ## mypy —— 权限模块是安全关键，必须干净
 	mypy kb/identity
 
 schema-check: ## 验证建表数与 TD-01 一致
-	@COUNT=$$(psql postgresql://kb:dev@localhost/kb -tAc \
+	@COUNT=$$(psql postgresql://kb:dev@localhost:5433/kb -tAc \
 		"SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"); \
 	echo "建表数：$$COUNT"; \
 	test "$$COUNT" -eq 31 || { echo "表数不是 31，schema 与 TD-01 不一致"; exit 1; }

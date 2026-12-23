@@ -1,8 +1,9 @@
 """混合检索（词法 + 向量 + 融合 + 二次校验）的集成测试。
 
-需要 `make up`。只验证两件事：
+需要 `make up`。只验证三件事：
 1. 召回阶段已按权限过滤（默认拒绝的文档不出现）。
 2. 允许的文档能被词法/向量任一腿召回并经融合返回。
+3. `KB_QUERY_CACHE=postgres` 经组合根装配后，召回结果写入共享缓存表。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from kb.assembly import build_hybrid_retrieval_service_from_env
 from kb.database import Database
 from kb.identity.permissions import FULL_SCOPE, DelegationContext, Principal
 from kb.indexing.embedding import HashingEmbedder
@@ -19,7 +21,8 @@ from kb.indexing.ids import document_id
 from kb.indexing.pipeline import IndexingPipeline
 from kb.indexing.vector_store import InMemoryVectorStore
 from kb.parsing.chunking import ChunkingConfig
-from kb.retrieval.models import RetrievalConfig
+from kb.retrieval.cache import make_cache_key
+from kb.retrieval.models import MetadataFilter, RetrievalConfig
 from kb.retrieval.pg_adapters import HybridRetrievalService
 from tests.indexing.fakes import FakeConnector, FakeDoc
 
@@ -126,6 +129,57 @@ def test_hybrid_retrieval_filters_permissions_at_recall():
         assert document_id(SOURCE, DOC_DENIED) not in doc_ids
         assert all(item.score > 0 for item in results)
     finally:
+        _cleanup()
+
+
+def test_assembled_service_uses_shared_postgres_query_cache():
+    from kb.indexing.vector_index import VectorIndexer
+
+    db = Database()
+    cache_key = make_cache_key(
+        tenant_id=TENANT, query=QUERY, metadata_signature=MetadataFilter().signature()
+    )
+    _cleanup()
+    _seed_source()
+    db.execute("DELETE FROM query_cache WHERE tenant_id = $1 AND cache_key = $2", TENANT, cache_key)
+    try:
+        allowed = FakeDoc(DOC_OK, "量子咖啡机的报销标准与流程。")
+        embedder = HashingEmbedder(dimension=32)
+        vectors = InMemoryVectorStore()
+        pipeline = IndexingPipeline(
+            FakeConnector([allowed]),
+            _pg_store(),
+            tenant_id=TENANT,
+            source_id=SOURCE,
+            chunking=ChunkingConfig(
+                target_tokens=20, max_tokens=40, min_tokens=5, overlap_ratio=0.0
+            ),
+            vector_indexer=VectorIndexer(
+                embedder, vectors, collection=COLLECTION, vector_store_name="memory"
+            ),
+        )
+        asyncio.run(pipeline.run())
+
+        service = build_hybrid_retrieval_service_from_env(
+            tenant_id=TENANT,
+            collection=COLLECTION,
+            config=RetrievalConfig(
+                audience_allowlist=frozenset({"internal_only", "customer_safe"})
+            ),
+            environ={"KB_EMBEDDER": "hashing", "KB_QUERY_CACHE": "postgres"},
+        )
+        results = asyncio.run(service.retrieve(_ctx(), QUERY, k=10))
+
+        assert results
+        rows = db.fetch(
+            "SELECT chunk_ids FROM query_cache WHERE tenant_id = $1 AND cache_key = $2",
+            TENANT,
+            cache_key,
+        )
+        assert len(rows) == 1
+        assert set(rows[0]["chunk_ids"]) == {item.record.chunk_id for item in results}
+    finally:
+        db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
         _cleanup()
 
 
