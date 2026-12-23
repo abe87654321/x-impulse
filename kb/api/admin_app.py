@@ -11,6 +11,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from kb.api.admin_conflicts import create_admin_conflicts_app
 from kb.api.admin_content_safety import create_admin_content_safety_app
 from kb.api.admin_curated_qa import create_admin_curated_qa_app
 from kb.api.admin_documents import DocumentAdminLike, create_admin_documents_app
@@ -22,6 +23,7 @@ from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_settings import create_admin_settings_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
 from kb.api.admin_usage import create_admin_usage_app
+from kb.governance.conflict_detection import ConflictDetectionService
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService
 from kb.governance.feedback import FeedbackService
@@ -69,6 +71,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("usage", _is_prefix("/admin/usage")),
     ("monitor", _is_prefix("/admin/monitor")),
     ("gaps", _is_prefix("/admin/knowledge-gaps")),
+    ("conflicts", _is_prefix("/admin/conflicts")),
 )
 
 
@@ -104,6 +107,7 @@ def create_admin_app(
     usage: UsageAnalyticsService | None = None,
     monitor: SystemMonitorService | None = None,
     gaps: KnowledgeGapService | None = None,
+    conflicts: ConflictDetectionService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -129,6 +133,8 @@ def create_admin_app(
         apps["monitor"] = create_admin_monitor_app(monitor)
     if gaps is not None:
         apps["gaps"] = create_admin_gaps_app(gaps)
+    if conflicts is not None:
+        apps["conflicts"] = create_admin_conflicts_app(conflicts)
     return compose_admin_apps(apps)
 
 

@@ -27,6 +27,10 @@ from kb.compliance.restriction import RestrictionService
 from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
+from kb.governance.conflict_detection import (
+    ConflictDetectionService,
+    PostgresConflictRepository,
+)
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService, PostgresCuratedQaRepository
 from kb.governance.feedback import FeedbackService, PostgresFeedbackRepository
@@ -193,6 +197,7 @@ def build_admin_app_from_env(
         usage=UsageAnalyticsService(PostgresUsageAnalyticsRepository(resolved_dsn)),
         monitor=SystemMonitorService(PostgresSystemMonitorRepository(resolved_dsn)),
         gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
+        conflicts=ConflictDetectionService(PostgresConflictRepository(resolved_dsn)),
     )
 
 
