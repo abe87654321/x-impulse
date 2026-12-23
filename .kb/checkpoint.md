@@ -2,11 +2,11 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:42:12+00:00 |
-| HEAD | `4d786d1c190c`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:45:27+00:00 |
+| HEAD | `f2ae588a6480`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`401 passed, 2 skipped, 35 deselected`（0.88s，无需数据库） |
-| 集成测试 | 实跑：`35 passed, 403 deselected`（22.38s，`make up` 后） |
+| 单元测试 | 实跑：`405 passed, 2 skipped, 36 deselected`（0.78s，无需数据库） |
+| 集成测试 | 实跑：`36 passed, 407 deselected`（22.03s，`make up` 后） |
 
 ## 1. 手头这一步
 
@@ -33,6 +33,13 @@
   `category=admin` / `action=retain_raw_questions_enabled|disabled`（仅状态变化时）；
   `ChatService(privacy_settings=...)` 每请求按租户读取，`build_chat_service_from_env` 已注入。
   TD-04 §1·6/§7 同步。
+- **FR-08-11 生成参数在线配置**（GREEN f2ae588）：
+  `kb/generation/params.py`（`GenerationParams(temperature, max_tokens)` + ContextVar 作用域）；
+  `RetrievalSettingsService` 新增 `generation.temperature`（0..2）/`generation.max_tokens`（正整数）
+  与 `generation_params_for(tenant, cohort_key=...)`（复用灰度分桶）；
+  `ChatService.ask/ask_stream` 每请求解析并用作用域包裹生成调用（含流式）；
+  `OpenAICompatibleGenerator` 写 payload（默认仍 temperature=0 且不传 max_tokens）；
+  配置页新增 temperature/max_tokens 输入。TD-04 §2·5 同步。
 
 ## 2. 试过并否决的
 
@@ -63,14 +70,13 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（4d786d1 + 本 ck-save；git push* 为 ask）
+# 1. 推送（f2ae588 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
 - 剩余候选（需先与用户确认）：
-  1. FR-08-11 的生成参数可视化配置部分（当前配置页只覆盖检索参数与术语表）。
-  2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
-  3. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
+  1. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
+  2. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
      及其他 FR 模块缺口——按用户优先级选择。
 
 ## 5. 本次会话未解决的疑问
