@@ -116,6 +116,9 @@ def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite
   未注入检索服务时返回 503 `diagnostics_unavailable`。
   装配：`create_app(service, retrieval=...)`；`build_app_from_env(answers, retrieval=...)`。
 - **缓存命中时**：`cache_hit=true`，两路明细为空（未重新召回），`fused` 为缓存候选。
+- **诊断面板 UI**：`GET /v1/retrieval/diagnostics/ui` 返回无外部依赖的单页 HTML，填写
+  principal/channel/tenant/问题/历史后调用诊断接口，渲染查询理解与改写结果、两路召回明细与得分、
+  融合候选、二次校验拒绝计数、重排前后顺序与最终结果。
 
 ---
 
@@ -352,8 +355,8 @@ collection=None, config=None, environ=None)`
   不改变答案路径。
 - 会话历史默认由调用方随请求提供（不落库原文）；开启 `KB_RETAIN_RAW_QUESTIONS=true` 后
   服务端落原文并自动加载最近 10 轮历史（开启是部署级显式配置，见 §1·6）。
-- 检索诊断交付的是 JSON 数据面（可回放完整链路）；可视化前端面板 UI 不在当前无前端资产的
-  HTTP 层内，由调用方用该接口渲染。
+- 诊断面板是无外部依赖的单页 HTML（`/v1/retrieval/diagnostics/ui`），回放走同一诊断接口；
+  身份为输入框手填请求头（与 `/admin/settings/retrieval/ui` 同一边界），无独立前端工程。
 
 ---
 

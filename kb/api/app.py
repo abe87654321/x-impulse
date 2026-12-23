@@ -35,6 +35,10 @@ def create_app(service: ChatService, *, retrieval: RetrievalTraced | None = None
             await _json(send, 200, {"status": "ok"})
             return
 
+        if method == "GET" and path == "/v1/retrieval/diagnostics/ui":
+            await _html(send, _DIAGNOSTICS_UI_HTML)
+            return
+
         if method == "POST" and path == "/v1/ask":
             await _handle_ask(service, scope, receive, send)
             return
@@ -275,6 +279,129 @@ async def _sse_event(send: Send, event: str, payload: dict[str, object]) -> None
     data = json.dumps(payload, ensure_ascii=False)
     body = f"event: {event}\ndata: {data}\n\n".encode()
     await send({"type": "http.response.body", "body": body, "more_body": True})
+
+
+async def _html(send: Send, content: str) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"text/html; charset=utf-8")],
+        }
+    )
+    await send({"type": "http.response.body", "body": content.encode("utf-8")})
+
+
+_DIAGNOSTICS_UI_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>检索诊断面板</title>
+<style>body{font-family:sans-serif;margin:16px}
+table{border-collapse:collapse;margin:8px 0}
+td,th{border:1px solid #ccc;padding:2px 6px;font-size:12px}
+pre{background:#f6f6f6;padding:8px}</style>
+</head>
+<body>
+<h1>检索诊断面板（FR-04-12）</h1>
+<div>
+<label>principal <input id="principal" value="alice"></label>
+<label>channel <input id="channel" value="api"></label>
+<label>tenant <input id="tenant" value="default"></label>
+</div>
+<div><label>问题 <input id="question" size="60" value="报销标准是什么？"></label></div>
+<div><label>历史提问（每行一条，用于回放改写/指代）<br>
+<textarea id="history" rows="3" cols="80"></textarea></label></div>
+<button id="run">回放完整链路</button>
+<pre id="status"></pre>
+<div id="panel"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+function el(tag, text) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = String(text);
+  return n;
+}
+function renderTable(title, rows) {
+  const wrap = el("div");
+  wrap.appendChild(el("h3", title));
+  const table = el("table");
+  const head = el("tr");
+  for (const c of ["chunk_id", "doc_id", "score"]) head.appendChild(el("th", c));
+  table.appendChild(head);
+  for (const row of rows) {
+    const tr = el("tr");
+    for (const c of [row.chunk_id, row.doc_id, row.score]) tr.appendChild(el("td", c));
+    table.appendChild(tr);
+  }
+  wrap.appendChild(table);
+  return wrap;
+}
+function render(data) {
+  const panel = $("panel");
+  panel.replaceChildren();
+  const q = data.query;
+  const qsec = el("div");
+  qsec.appendChild(el("h2", "查询理解 / 改写"));
+  const qtab = el("table");
+  const qrows = [
+    ["original", q.original], ["normalized", q.normalized], ["rewritten", q.rewritten],
+    ["intent", q.intent], ["lang", q.lang], ["is_follow_up", q.is_follow_up],
+    ["time_expressions", JSON.stringify(q.time_expressions)],
+  ];
+  for (const [k, v] of qrows) {
+    const tr = el("tr");
+    tr.appendChild(el("th", k));
+    tr.appendChild(el("td", v));
+    qtab.appendChild(tr);
+  }
+  qsec.appendChild(qtab);
+  panel.appendChild(qsec);
+
+  const r = data.retrieval;
+  panel.appendChild(el("h2", "检索链路"));
+  panel.appendChild(el("pre", JSON.stringify({
+    cache_hit: r.cache_hit, fusion: r.fusion,
+    revalidation_rejected: r.revalidation_rejected,
+    rerank_enabled: r.rerank.enabled,
+  }, null, 2)));
+  for (const [title, key] of [
+    ["BM25 召回", "bm25"], ["向量召回", "vector"],
+    ["融合后候选", "fused"], ["最终结果", "results"],
+  ]) {
+    panel.appendChild(renderTable(title, r[key] || []));
+  }
+  const rsec = el("div");
+  rsec.appendChild(el("h3", "重排前 → 重排后"));
+  rsec.appendChild(el("div", "before: " + (r.rerank.before || []).join(", ")));
+  rsec.appendChild(el("div", "after: " + (r.rerank.after || []).join(", ")));
+  panel.appendChild(rsec);
+}
+$("run").onclick = async () => {
+  const payload = {
+    tenant_id: $("tenant").value,
+    question: $("question").value,
+    history: $("history").value.split("\\n").map((s) => s.trim()).filter(Boolean),
+  };
+  const res = await fetch("/v1/retrieval/diagnostics", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-principal-id": $("principal").value,
+      "x-channel": $("channel").value,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  $("status").textContent = res.status === 200 ? "回放完成" : JSON.stringify(data);
+  if (res.status !== 200) {
+    $("panel").replaceChildren();
+    return;
+  }
+  render(data);
+};
+</script>
+</body>
+</html>
+"""
 
 
 async def _json(
