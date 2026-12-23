@@ -10,6 +10,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from kb.generation.params import GenerationParams
 from kb.governance.settings_service import (
     DEFAULT_SETTINGS_READERS,
     DEFAULT_SETTINGS_WRITERS,
@@ -26,6 +27,8 @@ VECTOR_WEIGHT_KEY = "retrieval.vector_weight"
 TOP_K_KEY = "retrieval.top_k"
 MIN_SCORE_KEY = "retrieval.min_score"
 GLOSSARY_KEY = "retrieval.term_glossary"
+GENERATION_TEMPERATURE_KEY = "generation.temperature"
+GENERATION_MAX_TOKENS_KEY = "generation.max_tokens"
 STAGED_KEY = "retrieval.staged"
 ALLOWED_SETTING_KEYS = (
     AUTHORITATIVE_DOCS_KEY,
@@ -35,6 +38,8 @@ ALLOWED_SETTING_KEYS = (
     TOP_K_KEY,
     MIN_SCORE_KEY,
     GLOSSARY_KEY,
+    GENERATION_TEMPERATURE_KEY,
+    GENERATION_MAX_TOKENS_KEY,
 )
 _FUSION_VALUES = frozenset({"weighted", "rrf"})
 
@@ -51,7 +56,7 @@ def apply_retrieval_overrides(
         return base
     changes: dict[str, object] = {}
     for key, value in overrides.items():
-        if key == GLOSSARY_KEY:
+        if key in {GLOSSARY_KEY, GENERATION_TEMPERATURE_KEY, GENERATION_MAX_TOKENS_KEY}:
             continue
         if key == AUTHORITATIVE_DOCS_KEY:
             changes["authoritative_doc_ids"] = frozenset(_normalize_value(key, value))
@@ -114,6 +119,27 @@ class RetrievalSettingsService:
             return glossary_from_mapping(raw)
         except ValueError as exc:
             raise RetrievalSettingsError(str(exc)) from exc
+
+    async def generation_params_for(
+        self, tenant_id: str, *, cohort_key: str | None = None
+    ) -> GenerationParams:
+        overrides = await self._merged_overrides(tenant_id, cohort_key)
+        temperature = overrides.get(GENERATION_TEMPERATURE_KEY, 0.0)
+        max_tokens = overrides.get(GENERATION_MAX_TOKENS_KEY)
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not 0.0 <= float(temperature) <= 2.0
+        ):
+            raise RetrievalSettingsError("generation.temperature 取值非法")
+        if max_tokens is not None and (
+            isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0
+        ):
+            raise RetrievalSettingsError("generation.max_tokens 取值非法")
+        return GenerationParams(
+            temperature=float(temperature),
+            max_tokens=max_tokens,
+        )
 
     async def staged_for(self, roles: Sequence[str], tenant_id: str) -> dict[str, object] | None:
         self._require(roles, self._readers, "读取检索设置")
@@ -256,6 +282,19 @@ def _normalize_value(key: str, value: object) -> object:
         except ValueError as exc:
             raise RetrievalSettingsError(str(exc)) from exc
         return {term: list(synonyms) for term, synonyms in glossary.entries}
+    if key == GENERATION_TEMPERATURE_KEY:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise RetrievalSettingsError("generation.temperature 必须是数值")
+        temperature = float(value)
+        if not 0.0 <= temperature <= 2.0:
+            raise RetrievalSettingsError("generation.temperature 必须在 0..2 之间")
+        return temperature
+    if key == GENERATION_MAX_TOKENS_KEY:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise RetrievalSettingsError("generation.max_tokens 必须是正整数")
+        if value <= 0:
+            raise RetrievalSettingsError("generation.max_tokens 必须 > 0")
+        return value
     raise RetrievalSettingsError(f"未知检索设置：{key}")
 
 
@@ -268,6 +307,8 @@ __all__ = [
     "AUTHORITATIVE_DOCS_KEY",
     "BM25_WEIGHT_KEY",
     "FUSION_KEY",
+    "GENERATION_MAX_TOKENS_KEY",
+    "GENERATION_TEMPERATURE_KEY",
     "GLOSSARY_KEY",
     "MIN_SCORE_KEY",
     "STAGED_KEY",

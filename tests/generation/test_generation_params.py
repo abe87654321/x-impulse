@@ -81,8 +81,6 @@ def test_settings_service_round_trips_generation_params() -> None:
             (GENERATION_MAX_TOKENS_KEY, 1.5),
         ):
             with pytest.raises(RetrievalSettingsError):
-                await service.update(
-                    [ROLE_SYSTEM_ADMIN], "t1", {key: value}, updated_by="admin"
-                )
+                await service.update([ROLE_SYSTEM_ADMIN], "t1", {key: value}, updated_by="admin")
 
     asyncio.run(invalid())

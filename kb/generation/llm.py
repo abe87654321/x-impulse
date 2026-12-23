@@ -20,6 +20,7 @@ from typing import Protocol
 
 from kb.generation.citations import Generator, build_prompt
 from kb.generation.extractive import ExtractiveGenerator
+from kb.generation.params import current_generation_params
 from kb.retrieval.models import RetrievedChunk
 
 
@@ -76,11 +77,15 @@ class OpenAICompatibleGenerator:
         self, question: str, evidence: Sequence[RetrievedChunk], *, stream: bool
     ) -> tuple[dict[str, str], bytes]:
         prompt = build_prompt(question, evidence)
+        params = current_generation_params()
+        temperature: object = 0 if params is None else params.temperature
         payload: dict[str, object] = {
             "model": self._config.model,
-            "temperature": 0,
+            "temperature": temperature,
             "messages": [{"role": "user", "content": prompt}],
         }
+        if params is not None and params.max_tokens is not None:
+            payload["max_tokens"] = params.max_tokens
         if stream:
             payload["stream"] = True
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

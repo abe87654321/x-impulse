@@ -26,6 +26,11 @@ from kb.compliance.subject_index import SubjectIndexer
 from kb.database import dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.generation.citations import DEFAULT_REFUSAL, Answer, BoundSentence, Citation
+from kb.generation.params import (
+    GenerationParams,
+    reset_generation_params,
+    set_generation_params,
+)
 from kb.governance.metering import InMemoryUsageMeter, UsageMeter, usage_record
 from kb.governance.rate_limit import ExtractionSignal, RateLimited, RateLimiter
 from kb.identity.permissions import DelegationContext
@@ -140,6 +145,16 @@ class ChatService:
         self._retain_raw_questions = retain_raw_questions
         self._privacy_settings = privacy_settings
 
+    async def _resolve_generation_params(
+        self, ctx: DelegationContext, tenant_id: str
+    ) -> GenerationParams | None:
+        if self._retrieval_settings is None:
+            return None
+        cohort_key = ctx.principal.id if ctx.principal is not None else None
+        return await self._retrieval_settings.generation_params_for(
+            tenant_id, cohort_key=cohort_key
+        )
+
     async def _retain_enabled(self, tenant_id: str) -> bool:
         if self._privacy_settings is not None:
             return await self._privacy_settings.retain_raw_questions(
@@ -209,8 +224,13 @@ class ChatService:
             rewritten_text=expanded.expanded if retain else None,
         )
 
+        generation = await self._resolve_generation_params(ctx, tenant_id)
         started = time.monotonic()
-        result = await self._answers.answer_with_evidence(ctx, expanded.expanded)
+        token = set_generation_params(generation)
+        try:
+            result = await self._answers.answer_with_evidence(ctx, expanded.expanded)
+        finally:
+            reset_generation_params(token)
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
@@ -276,72 +296,77 @@ class ChatService:
             rewritten_text=expanded.expanded if retain else None,
         )
 
-        prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
-        signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
-        if signal.alert and self._limiter.config.slowdown_seconds:
-            await asyncio.sleep(self._limiter.config.slowdown_seconds)
-
-        started = time.monotonic()
-        ttft_ms: int | None = None
-        sentences: list[BoundSentence] = []
-        citations: list[Citation] = []
-        refusal_text: str | None = None
-
+        generation = await self._resolve_generation_params(ctx, tenant_id)
+        token = set_generation_params(generation)
         try:
-            async for event in prepared.events:
-                if event.kind == "sentence":
-                    if ttft_ms is None:
-                        ttft_ms = int((time.monotonic() - started) * 1000)
-                    bound = BoundSentence(
-                        sentence_index=event.sentence_index or 0,
-                        text=event.text,
-                        citations=event.citations,
-                    )
-                    sentences.append(bound)
-                    citations.extend(event.citations)
-                    yield ChatStreamEvent(
-                        kind="sentence",
-                        text=event.text,
-                        sentence_index=event.sentence_index,
-                        citations=event.citations,
-                    )
-                else:
-                    refusal_text = event.text
-                    yield ChatStreamEvent(kind="refusal", text=event.text)
-        except Exception as exc:  # noqa: BLE001
-            yield ChatStreamEvent(kind="error", error=str(exc) or "generation_failed")
-            return
+            prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
+            signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
+            if signal.alert and self._limiter.config.slowdown_seconds:
+                await asyncio.sleep(self._limiter.config.slowdown_seconds)
 
-        answer = _assemble_stream_answer(
-            prepared_evidence=bool(prepared.evidence),
-            sentences=sentences,
-            citations=citations,
-            refusal_text=refusal_text,
-        )
-        latency_ms = int((time.monotonic() - started) * 1000)
-        await self._persist_answer(
-            tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=ttft_ms
-        )
-        await self._index_answer(tenant_id, answer_id, answer)
-        self._record_usage(ctx, tenant_id, answer)
-        await self._audit_events(
-            ctx,
-            tenant_id,
-            question,
-            session,
-            query_id,
-            answer_id,
-            answer,
-            raw_retained=retain,
-        )
-        yield ChatStreamEvent(
-            kind="done",
-            session_id=session,
-            query_id=query_id,
-            answer_id=answer_id,
-            refused=answer.refused,
-            citations=answer.citations,
-        )
+            started = time.monotonic()
+            ttft_ms: int | None = None
+            sentences: list[BoundSentence] = []
+            citations: list[Citation] = []
+            refusal_text: str | None = None
+
+            try:
+                async for event in prepared.events:
+                    if event.kind == "sentence":
+                        if ttft_ms is None:
+                            ttft_ms = int((time.monotonic() - started) * 1000)
+                        bound = BoundSentence(
+                            sentence_index=event.sentence_index or 0,
+                            text=event.text,
+                            citations=event.citations,
+                        )
+                        sentences.append(bound)
+                        citations.extend(event.citations)
+                        yield ChatStreamEvent(
+                            kind="sentence",
+                            text=event.text,
+                            sentence_index=event.sentence_index,
+                            citations=event.citations,
+                        )
+                    else:
+                        refusal_text = event.text
+                        yield ChatStreamEvent(kind="refusal", text=event.text)
+            except Exception as exc:  # noqa: BLE001
+                yield ChatStreamEvent(kind="error", error=str(exc) or "generation_failed")
+                return
+
+            answer = _assemble_stream_answer(
+                prepared_evidence=bool(prepared.evidence),
+                sentences=sentences,
+                citations=citations,
+                refusal_text=refusal_text,
+            )
+            latency_ms = int((time.monotonic() - started) * 1000)
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=ttft_ms
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+            )
+            yield ChatStreamEvent(
+                kind="done",
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                refused=answer.refused,
+                citations=answer.citations,
+            )
+        finally:
+            reset_generation_params(token)
 
     async def _index_answer(self, tenant_id: str, answer_id: str, answer: Answer) -> None:
         if self._subject_indexer is None:

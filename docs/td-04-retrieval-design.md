@@ -213,6 +213,8 @@ class RecallFilter:
 | `retrieval.min_score` | `min_score` | 数值 ≥ 0 |
 | `retrieval.authoritative_doc_ids` | `authoritative_doc_ids` | 非空字符串列表（去重排序） |
 | `retrieval.term_glossary` | （FR-08-04，不属 `RetrievalConfig`） | 术语 → 同义词列表 的 JSON 对象 |
+| `generation.temperature` | `GenerationParams.temperature` | 数值 0..2（默认 0） |
+| `generation.max_tokens` | `GenerationParams.max_tokens` | 正整数（未设置则不传） |
 
 - **即时生效**：`HybridRetrievalService` 每次检索调用 `settings.config_for(tenant, base)` 合并
   覆盖值并传给 `Retriever`（`config=` 参数）；无重启。`build_hybrid_retrieval_service_from_env`
@@ -237,8 +239,14 @@ class RecallFilter:
   `config_for` / `glossary_for` 接收 `cohort_key`（调用方传 `ctx.principal.id`），
   按 `sha256(tenant_id \x00 cohort_key)` 稳定分桶到 0..99，`< percent` 命中灰度值、否则用现有生效值；
   无 `cohort_key`（如匿名）不进灰度。`promote` 把灰度值写入生效键并清除 staged；`discard` 丢弃。
+- **生成参数（FR-08-11）**：`kb/generation/params.py::GenerationParams(temperature, max_tokens)`；
+  由 `RetrievalSettingsService.generation_params_for(tenant, cohort_key=...)` 读取（同样支持灰度分桶）。
+  `ChatService` 每请求解析后用 ContextVar 作用域包裹生成调用（含流式），
+  `OpenAICompatibleGenerator` 读取当前参数写入 `/chat/completions` payload；
+  未配置时保持默认 `temperature=0` 且不传 `max_tokens`。
 - **可视化配置页**：`GET /admin/settings/retrieval/ui` 返回无外部依赖的单页 HTML，
-  可填写 principal/roles/tenant 并在页面上读写参数、术语表、`rollout_percent`、发布/丢弃灰度
+  可填写 principal/roles/tenant 并在页面上读写检索参数、生成参数（temperature/max_tokens）、
+  术语表、`rollout_percent`、发布/丢弃灰度
   （页面本身不鉴权，所有数据操作走上述带请求头的 API）。
 
 ---
@@ -355,7 +363,7 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **FR-08-11 的生成参数可视化配置**未包含：当前配置页覆盖检索参数与术语表，不含生成模型参数。
+- FR-08-11 的生成参数目前暴露 `temperature` 与 `max_tokens` 两项（模型选择/端点仍由部署环境变量决定）。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史默认由调用方随请求提供（不落库原文）；显式开启留存（管理面开关或环境变量

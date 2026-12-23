@@ -164,6 +164,8 @@ _UI_HTML = """<!doctype html>
 <label>vector_weight <input id="vector_weight" type="number" step="0.01" value="0.35"></label>
 <label>top_k <input id="top_k" type="number" value="10"></label>
 <label>min_score <input id="min_score" type="number" step="0.01" value="0"></label>
+<label>temperature（0-2） <input id="temperature" type="number" step="0.1" value="0"></label>
+<label>max_tokens（留空不传） <input id="max_tokens" type="number" min="1"></label>
 <label>authoritative_doc_ids（逗号分隔） <input id="authoritative_doc_ids"></label>
 <label>rollout_percent（1-99 灰度；100 直接生效）
   <input id="rollout_percent" type="number" min="1" max="100" value="100"></label>
@@ -203,7 +205,11 @@ $("save").onclick = () => {
     "retrieval.authoritative_doc_ids": $("authoritative_doc_ids").value
       .split(",").map((s) => s.trim()).filter(Boolean),
     "retrieval.term_glossary": JSON.parse($("term_glossary").value),
+    "generation.temperature": Number($("temperature").value),
   };
+  if ($("max_tokens").value !== "") {
+    updates["generation.max_tokens"] = Number($("max_tokens").value);
+  }
   call("PUT", base, { updates, rollout_percent: Number($("rollout_percent").value) });
 };
 $("promote").onclick = () => call("POST", base + "/promote");

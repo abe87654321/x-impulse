@@ -190,9 +190,7 @@ async def test_admin_retrieval_updates_generation_params():
     assert payload["values"]["generation.max_tokens"] == 256
 
     bad = json.dumps({"updates": {"generation.temperature": 5}}).encode()
-    status, _ = await _call(
-        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad
-    )
+    status, _ = await _call(app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad)
     assert status == 400
 
 
