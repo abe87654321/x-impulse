@@ -50,11 +50,20 @@ class _FakeAdmin:
             return None
         return DocumentDetail(
             summary=doc,
-            chunks=(ChunkDetail(
-                chunk_id="chk_1", seq=0, content="内容", content_hash="h",
-                version=1, char_start=0, char_end=2, page_no=None,
-                section_path=None, clause_no=None,
-            ),),
+            chunks=(
+                ChunkDetail(
+                    chunk_id="chk_1",
+                    seq=0,
+                    content="内容",
+                    content_hash="h",
+                    version=1,
+                    char_start=0,
+                    char_end=2,
+                    page_no=None,
+                    section_path=None,
+                    clause_no=None,
+                ),
+            ),
         )
 
     async def takedown_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
@@ -113,9 +122,7 @@ async def test_admin_documents_list_detail_and_takedown():
     assert status == 200
     assert [d["doc_id"] for d in payload["documents"]] == ["doc_1"]
 
-    status, payload = await _call(
-        app, "GET", "/admin/documents/doc_1", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/documents/doc_1", headers=_headers())
     assert status == 200
     assert payload["document"]["chunks"][0]["chunk_id"] == "chk_1"
 
@@ -125,19 +132,13 @@ async def test_admin_documents_list_detail_and_takedown():
     assert status == 200
     assert payload["document"]["status"] == "taken_down"
 
-    status, payload = await _call(
-        app, "POST", "/admin/sources/src_1/takedown", headers=_headers()
-    )
+    status, payload = await _call(app, "POST", "/admin/sources/src_1/takedown", headers=_headers())
     assert status == 200
     assert payload["documents"][0]["status"] == "taken_down"
 
-    status, _ = await _call(
-        app, "GET", "/admin/documents/missing", headers=_headers()
-    )
+    status, _ = await _call(app, "GET", "/admin/documents/missing", headers=_headers())
     assert status == 404
-    status, _ = await _call(
-        app, "POST", "/admin/documents/missing/takedown", headers=_headers()
-    )
+    status, _ = await _call(app, "POST", "/admin/documents/missing/takedown", headers=_headers())
     assert status == 404
 
 

@@ -50,9 +50,7 @@ def _cleanup() -> None:
 
 def _seed() -> None:
     db = Database()
-    db.execute(
-        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1, 'docs')", TENANT
-    )
+    db.execute("INSERT INTO tenants (tenant_id, display_name) VALUES ($1, 'docs')", TENANT)
     db.execute(
         """
         INSERT INTO sources (source_id, tenant_id, source_type, display_name)
@@ -70,9 +68,7 @@ def _index(vectors: InMemoryVectorStore) -> None:
         _pg_store(),
         tenant_id=TENANT,
         source_id=SOURCE,
-        chunking=ChunkingConfig(
-            target_tokens=20, max_tokens=40, min_tokens=5, overlap_ratio=0.0
-        ),
+        chunking=ChunkingConfig(target_tokens=20, max_tokens=40, min_tokens=5, overlap_ratio=0.0),
         vector_indexer=_vector_indexer(embedder, vectors),
     )
     asyncio.run(pipeline.run())
@@ -87,9 +83,7 @@ def _pg_store():
 def _vector_indexer(embedder, vectors):  # noqa: ANN001, ANN202
     from kb.indexing.vector_index import VectorIndexer
 
-    return VectorIndexer(
-        embedder, vectors, collection=COLLECTION, vector_store_name="memory"
-    )
+    return VectorIndexer(embedder, vectors, collection=COLLECTION, vector_store_name="memory")
 
 
 def test_document_admin_lists_documents_and_views_chunks():
@@ -109,7 +103,7 @@ def test_document_admin_lists_documents_and_views_chunks():
 
         detail = asyncio.run(admin.get_document(TENANT, docs[0].doc_id))
         assert detail is not None
-        assert detail.doc_id == docs[0].doc_id
+        assert detail.summary.doc_id == docs[0].doc_id
         assert detail.chunks
         assert detail.chunks[0].content
         assert detail.chunks[0].char_end >= detail.chunks[0].char_start
@@ -142,16 +136,14 @@ def test_takedown_removes_document_from_retrieval_immediately():
         assert asyncio.run(retrieval.retrieve(_ctx(), "量子咖啡机", k=10))
 
         doc_id = asyncio.run(DocumentAdminService().list_documents(TENANT))[0].doc_id
-        admin = DocumentAdminService(
-            vector_store=vectors, query_cache=cache, collection=COLLECTION
-        )
+        admin = DocumentAdminService(vector_store=vectors, query_cache=cache, collection=COLLECTION)
         summary = asyncio.run(admin.takedown_document(TENANT, doc_id))
         assert summary.status == "taken_down"
 
         assert asyncio.run(retrieval.retrieve(_ctx(), "量子咖啡机", k=10)) == []
         detail = asyncio.run(DocumentAdminService().get_document(TENANT, doc_id))
         assert detail is not None
-        assert detail.status == "taken_down"
+        assert detail.summary.status == "taken_down"
     finally:
         _cleanup()
 

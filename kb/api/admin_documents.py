@@ -117,8 +117,10 @@ def create_admin_documents_app(
                 )
                 await _json(send, 200, {"documents": [doc.to_dict() for doc in docs]})
                 return
-            if method == "POST" and path.startswith("/admin/documents/") and path.endswith(
-                "/takedown"
+            if (
+                method == "POST"
+                and path.startswith("/admin/documents/")
+                and path.endswith("/takedown")
             ):
                 doc_id = path[len("/admin/documents/") : -len("/takedown")]
                 summary = await admin.takedown_document(tenant_id, doc_id)
@@ -132,8 +134,10 @@ def create_admin_documents_app(
                     return
                 await _json(send, 200, {"document": detail.to_dict()})
                 return
-            if method == "POST" and path.startswith("/admin/sources/") and path.endswith(
-                "/takedown"
+            if (
+                method == "POST"
+                and path.startswith("/admin/sources/")
+                and path.endswith("/takedown")
             ):
                 source_id = path[len("/admin/sources/") : -len("/takedown")]
                 taken = await admin.takedown_source(tenant_id, source_id)

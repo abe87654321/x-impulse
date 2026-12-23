@@ -264,6 +264,8 @@ class HybridRecallBackend:
             record = by_id.get(hit.chunk_id)
             if record is None or hit.score <= 0:
                 continue
+            if record.status != "indexed":
+                continue
             if not _metadata_allows(recall_filter.metadata, record):
                 continue
             results.append(ScoredChunk(record=record, score=hit.score))

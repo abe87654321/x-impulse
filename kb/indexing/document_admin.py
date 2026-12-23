@@ -209,13 +209,9 @@ class DocumentAdminService:
             rows = await conn.fetch(_SOURCE_DOC_IDS_SQL, tenant_id, source_id)
         finally:
             await conn.close()
-        return [
-            await self.takedown_document(tenant_id, str(row["doc_id"])) for row in rows
-        ]
+        return [await self.takedown_document(tenant_id, str(row["doc_id"])) for row in rows]
 
-    async def _purge_retrieval(
-        self, tenant_id: str, doc_id: str, chunk_ids: list[str]
-    ) -> None:
+    async def _purge_retrieval(self, tenant_id: str, doc_id: str, chunk_ids: list[str]) -> None:
         if self._vector_store is not None:
             await self._vector_store.delete_document(
                 self._collection, tenant_id=tenant_id, doc_id=doc_id
