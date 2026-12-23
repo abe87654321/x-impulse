@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -20,9 +20,22 @@ from kb.api.answer_access import (
     AnswerNotFound,
     PermissionDenied,
 )
+from kb.api.channel_outbound import ChannelSender
 from kb.api.channels import SUPPORTED_CHANNELS, parse_channel_payload
 from kb.api.chat_service import ChatService, ChatStreamEvent
 from kb.api.portal_ui import PORTAL_HTML
+from kb.api.session_export import PermissionDenied as ExportPermissionDenied
+from kb.api.session_export import (
+    SessionExportError,
+    SessionExportService,
+    SessionNotFound,
+)
+from kb.api.sidebar_ui import SIDEBAR_HTML
+from kb.api.user_library import (
+    UserLibraryError,
+    UserLibraryNotFound,
+    UserLibraryService,
+)
 from kb.governance.ai_compliance import AiComplianceError, AiComplianceService
 from kb.governance.feedback import FeedbackError, FeedbackService
 from kb.governance.observability import ObservabilityError, ObservabilityService
@@ -43,6 +56,9 @@ def create_app(
     observability: ObservabilityService | None = None,
     ai_compliance: AiComplianceService | None = None,
     answer_access: AnswerAccessService | None = None,
+    user_library: UserLibraryService | None = None,
+    channel_senders: Mapping[str, ChannelSender] | None = None,
+    session_export: SessionExportService | None = None,
 ) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -56,6 +72,10 @@ def create_app(
 
         if method == "GET" and path in {"/", "/portal"}:
             await _html(send, PORTAL_HTML)
+            return
+
+        if method == "GET" and path == "/sidebar":
+            await _html(send, SIDEBAR_HTML)
             return
 
         if method == "GET" and path == "/metrics":
@@ -91,7 +111,17 @@ def create_app(
             return
 
         if method == "POST" and path.startswith("/v1/channels/"):
-            await _handle_channel_webhook(service, scope, receive, send, path)
+            await _handle_channel_webhook(
+                service, channel_senders, scope, receive, send, path
+            )
+            return
+
+        if path in {"/v1/favorites", "/v1/history"} or path.startswith("/v1/favorites/"):
+            await _handle_user_library(user_library, scope, receive, send, method, path)
+            return
+
+        if method == "GET" and path.startswith("/v1/sessions/") and path.endswith("/export"):
+            await _handle_session_export(session_export, scope, send, path)
             return
 
         if method == "POST" and path == "/v1/retrieval/diagnostics":
@@ -335,6 +365,7 @@ async def _handle_answer_lookup(
 
 async def _handle_channel_webhook(
     service: ChatService,
+    channel_senders: Mapping[str, ChannelSender] | None,
     scope: dict[str, Any],
     receive: Receive,
     send: Send,
@@ -378,19 +409,154 @@ async def _handle_channel_webhook(
     except Exception:  # noqa: BLE001
         await _json(send, 500, {"error": "internal_error"})
         return
-    await _json(
-        send,
-        200,
+    reply_sent = False
+    reply_error: str | None = None
+    sender = channel_senders.get(channel) if channel_senders else None
+    if sender is not None:
+        try:
+            sender.send(message.principal_id, result.answer.text)
+            reply_sent = True
+        except Exception as exc:  # noqa: BLE001 - 回推失败仍返回已生成的答案
+            reply_error = f"{type(exc).__name__}: {exc}"
+    payload_out: dict[str, object] = {
+        "channel": channel,
+        "session_id": result.session_id,
+        "query_id": result.query_id,
+        "answer_id": result.answer_id,
+        "text": result.answer.text,
+        "refused": result.answer.refused,
+        "citations": [asdict(citation) for citation in result.answer.citations],
+        "reply_sent": reply_sent,
+    }
+    if reply_error is not None:
+        payload_out["reply_error"] = reply_error
+    await _json(send, 200, payload_out)
+
+
+async def _handle_user_library(
+    user_library: UserLibraryService | None,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+    method: str,
+    path: str,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal = headers.get("x-principal-id")
+    if not principal:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if user_library is None:
+        await _json(send, 503, {"error": "user_library_unavailable"})
+        return
+    tenant_id = headers.get("x-tenant-id", "")
+    roles = [r.strip() for r in headers.get("x-roles", "").split(",") if r.strip()]
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    try:
+        if method == "GET" and path == "/v1/history":
+            limit = int(query.get("limit", ["50"])[0])
+            if not tenant_id:
+                await _json(send, 400, {"error": "missing_tenant"})
+                return
+            items = await user_library.history(tenant_id, principal, limit=limit)
+            await _json(send, 200, {"history": items})
+            return
+        if method == "GET" and path == "/v1/favorites":
+            if not tenant_id:
+                await _json(send, 400, {"error": "missing_tenant"})
+                return
+            favorites = await user_library.list_favorites(tenant_id, principal)
+            await _json(
+                send, 200, {"favorites": [f.to_dict() for f in favorites]}
+            )
+            return
+        if method == "POST" and path == "/v1/favorites":
+            body = json.loads(await _read_body(receive) or b"{}")
+            resolved_tenant = tenant_id or str(body.get("tenant_id") or "")
+            answer_id = str(body.get("answer_id") or "")
+            if not resolved_tenant or not answer_id:
+                await _json(send, 400, {"error": "invalid_request"})
+                return
+            favorite = await user_library.add_favorite(
+                resolved_tenant, principal, answer_id, roles=roles
+            )
+            await _json(send, 200, {"favorite": favorite.to_dict()})
+            return
+        if method == "DELETE" and path.startswith("/v1/favorites/"):
+            answer_id = path[len("/v1/favorites/") :]
+            if not tenant_id:
+                await _json(send, 400, {"error": "missing_tenant"})
+                return
+            deleted = await user_library.remove_favorite(tenant_id, principal, answer_id)
+            await _json(send, 200, {"deleted": deleted})
+            return
+        await _json(send, 404, {"error": "not_found"})
+    except UserLibraryNotFound:
+        await _json(send, 404, {"error": "answer_not_found"})
+    except PermissionDenied:
+        await _json(send, 403, {"error": "forbidden"})
+    except Exception as exc:  # noqa: BLE001
+        if exc.__class__.__name__ == "SettingsWriteDenied":
+            await _json(send, 403, {"error": "forbidden"})
+            return
+        if isinstance(exc, (UserLibraryError, ValueError)):
+            await _json(send, 400, {"error": "invalid_request"})
+            return
+        raise
+
+
+async def _handle_session_export(
+    session_export: SessionExportService | None,
+    scope: dict[str, Any],
+    send: Send,
+    path: str,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal = headers.get("x-principal-id")
+    if not principal:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if session_export is None:
+        await _json(send, 503, {"error": "export_unavailable"})
+        return
+    tenant_id = headers.get("x-tenant-id", "")
+    if not tenant_id:
+        await _json(send, 400, {"error": "missing_tenant"})
+        return
+    rest = path[len("/v1/sessions/") : -len("/export")]
+    if not rest or "/" in rest:
+        await _json(send, 404, {"error": "not_found"})
+        return
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    fmt = query.get("format", ["markdown"])[0]
+    roles = [r.strip() for r in headers.get("x-roles", "").split(",") if r.strip()]
+    try:
+        content_type, body = await session_export.export(
+            tenant_id, rest, principal, roles=roles, fmt=fmt
+        )
+    except SessionNotFound:
+        await _json(send, 404, {"error": "session_not_found"})
+        return
+    except ExportPermissionDenied:
+        await _json(send, 403, {"error": "forbidden"})
+        return
+    except (SessionExportError, ValueError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    await send(
         {
-            "channel": channel,
-            "session_id": result.session_id,
-            "query_id": result.query_id,
-            "answer_id": result.answer_id,
-            "text": result.answer.text,
-            "refused": result.answer.refused,
-            "citations": [asdict(citation) for citation in result.answer.citations],
-        },
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", content_type.encode("latin-1"))],
+        }
     )
+    await send({"type": "http.response.body", "body": body.encode("utf-8")})
 
 
 async def _handle_interception_appeal(

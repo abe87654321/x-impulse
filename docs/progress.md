@@ -8,9 +8,9 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `495 passed, 2 skipped`（无需数据库） |
+| 单元测试 | `500 passed, 2 skipped`（无需数据库） |
 | 集成测试 | `63 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
-| 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`） |
+| 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
 | 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计 |
 
@@ -32,7 +32,7 @@
 | 评测与质量运营 | FR-10 | 评测集管理（强制 PII 脱敏）、自动评测（命中/引用正确/幻觉/拒答率）、回归对比、分场景报表、坏例归因、点踩反馈转评测集、评测集版本；线上抽检（可配比例确定性抽样 + 人工评分 `/admin/review`，迁移 `0009_online_review.sql`）；迁移 `0005_eval_runs.sql` |
 | 审计与隐私 | FR-09 / FR-12-16 | 审计哈希链、PII 字段加密、提问原文默认不留存；管理面留存开关 + 开启/关闭独立审计 |
 | 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警） |
-| API 层 / 用户端 | FR-07（部分） | `/health`、`/metrics`、Web 门户 `/` 与 `/portal`（响应式/中英切换/历史/收藏/Markdown 导出）；`/v1/ask`、`/v1/ask/stream`、`/v1/feedback`、`/v1/interception-appeals`；开放检索 `/v1/retrieval`；答案与引用查询/分享权限 `/v1/answers/{id}`；IM webhook `/v1/channels/{wecom|dingtalk|slack}/webhook`；`/v1/retrieval/diagnostics`（+ 单页 UI） |
+| API 层 / 用户端 | FR-07（部分） | `/health`、`/metrics`、Web 门户 `/` 与 `/portal`（响应式/中英切换/历史/收藏/Markdown 导出）；`/v1/ask`、`/v1/ask/stream`、`/v1/feedback`、`/v1/interception-appeals`；开放检索 `/v1/retrieval`；答案与引用查询/分享权限 `/v1/answers/{id}`；IM webhook `/v1/channels/{wecom|dingtalk|slack}/webhook`（可配主动回推 sender）；服务端收藏与历史 `/v1/favorites`、`/v1/history`；坐席侧边栏 `/sidebar`；会话导出 `/v1/sessions/{id}/export`（Markdown/可打印 HTML）；`/v1/retrieval/diagnostics`（+ 单页 UI） |
 | 管理面 API / UI | FR-08-01~12 | 统一管理面 ASGI 入口；知识源 CRUD；文档浏览/chunk 查看/一键屏蔽/单篇重跑；检索参数在线调优 + 灰度发布 + 单页配置页；术语表管理；敏感词管理；反馈处理闭环；精选问答管理（已接入问答主链路）；用量分析看板；系统监控；知识盲区报告；冲突检测报告 |
 
 ### 检索链路（FR-04）明细
@@ -99,6 +99,7 @@
 - FR-10-04 线上抽检（按比例抽样 + 人工评审评分，迁移 0009）
 - FR-15-02 检索内部细粒度 span（cache/recall/fusion/revalidate/rerank 与 generation/citation_binding）
 - FR-07 用户端与渠道（部分）：Web 门户、开放检索/引用查询分享权限、WeCom/钉钉/Slack webhook 适配
+- FR-07 剩余增强：服务端收藏/历史（迁移 0010）、侧边栏组件、IM 主动回推 sender、会话导出 Markdown/HTML
 
 ## 四、卡点与已知问题
 
@@ -118,7 +119,7 @@
 
 - `mypy kb/retrieval/pg_adapters.py`：`kb.retrieval.retriever` 未显式导出 `QueryCache`（既有）
 - `ruff check .` 有 3 条既有 import 排序告警（`tests/contract/helpers.py`、`tests/contract/test_connector.py`、`tests/permission/test_vectors.py`）
-- 本机未装 `psql` 客户端，`make schema-check` 在宿主 shell 失败（可用 `docker exec x-impulse-postgres-1 psql ...` 验证表数 35）
+- 本机未装 `psql` 客户端，`make schema-check` 在宿主 shell 失败（可用 `docker exec x-impulse-postgres-1 psql ...` 验证表数 36）
 
 ## 五、下一步候选（按建议顺序）
 

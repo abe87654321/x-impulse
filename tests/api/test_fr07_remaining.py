@@ -175,7 +175,9 @@ async def test_webhook_uses_configured_outbound_sender():
 
 class _ExportRepo:
     async def load_session(self, tenant_id: str, session_id: str):  # noqa: ANN201
-        del tenant_id, session_id
+        del tenant_id
+        if session_id == "sess_missing":
+            return None
         return {
             "principal_id": "alice",
             "queries": [

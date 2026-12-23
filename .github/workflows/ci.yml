@@ -51,7 +51,7 @@ jobs:
           COUNT=$(psql -h localhost -U kb -d kb -tAc \
             "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")
           echo "建表数：$COUNT"
-          test "$COUNT" -eq 35 || { echo "表数不是 35，schema 与 TD-01 不一致"; exit 1; }
+          test "$COUNT" -eq 36 || { echo "表数不是 36，schema 与 TD-01 不一致"; exit 1; }
 
       - name: 单元测试（排除 integration）
         run: pytest -m "not integration" -v

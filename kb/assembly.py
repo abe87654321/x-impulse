@@ -13,7 +13,10 @@ from dataclasses import replace
 from kb.api.admin_app import create_admin_app
 from kb.api.answer_access import AnswerAccessService, PostgresAnswerAccessRepository
 from kb.api.app import ASGIApp, create_app
+from kb.api.channel_outbound import build_channel_senders_from_env
 from kb.api.chat_service import ChatService, retain_raw_questions_from_env
+from kb.api.session_export import PostgresSessionExportRepository, SessionExportService
+from kb.api.user_library import PostgresUserLibraryRepository, UserLibraryService
 from kb.audit.writer import build_audit_store_from_env
 from kb.compliance.backup import BackupRotation, build_backup_rotation_from_env
 from kb.compliance.backup_adapters import CatalogDependencies, UrllibHttpTransport
@@ -343,6 +346,11 @@ def build_app_from_env(
             audit=build_audit_store_from_env(resolved_dsn, env),
         ),
         answer_access=AnswerAccessService(PostgresAnswerAccessRepository(resolved_dsn)),
+        user_library=UserLibraryService(PostgresUserLibraryRepository(resolved_dsn)),
+        channel_senders=build_channel_senders_from_env(env),
+        session_export=SessionExportService(
+            PostgresSessionExportRepository(resolved_dsn)
+        ),
     )
 
 
