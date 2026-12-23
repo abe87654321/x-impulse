@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kb.api.chat_service import ChatService, ChatStreamEvent
+from kb.governance.feedback import FeedbackError, FeedbackService
 from kb.governance.rate_limit import RateLimited
 from kb.identity.permissions import FULL_SCOPE, DelegationContext, Principal
 from kb.retrieval.diagnostics import RetrievalTraced, diagnose_retrieval
@@ -24,7 +25,12 @@ Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[dict[str, Any], Receive, Send], Awaitable[None]]
 
 
-def create_app(service: ChatService, *, retrieval: RetrievalTraced | None = None) -> ASGIApp:
+def create_app(
+    service: ChatService,
+    *,
+    retrieval: RetrievalTraced | None = None,
+    feedback: FeedbackService | None = None,
+) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
@@ -45,6 +51,10 @@ def create_app(service: ChatService, *, retrieval: RetrievalTraced | None = None
 
         if method == "POST" and path == "/v1/ask/stream":
             await _handle_ask_stream(service, scope, receive, send)
+            return
+
+        if method == "POST" and path == "/v1/feedback":
+            await _handle_feedback(feedback, scope, receive, send)
             return
 
         if method == "POST" and path == "/v1/retrieval/diagnostics":
@@ -151,6 +161,47 @@ async def _handle_ask_stream(
     finally:
         await stream.aclose()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _handle_feedback(
+    feedback: FeedbackService | None,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal_id = headers.get("x-principal-id")
+    if not principal_id:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if feedback is None:
+        await _json(send, 503, {"error": "feedback_unavailable"})
+        return
+    try:
+        payload = json.loads(await _read_body(receive) or b"{}")
+        tenant_id = str(payload["tenant_id"])
+        answer_id = str(payload["answer_id"])
+        rating_raw = payload["rating"]
+        if isinstance(rating_raw, bool):
+            raise ValueError("rating 非法")
+        rating = int(rating_raw)
+        reason = payload.get("reason")
+        if reason is not None:
+            reason = str(reason)
+    except (KeyError, TypeError, ValueError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    try:
+        record = await feedback.submit(
+            tenant_id, answer_id, principal_id, rating, reason
+        )
+    except FeedbackError as exc:
+        await _json(send, 400, {"error": "invalid_feedback", "message": str(exc)})
+        return
+    await _json(send, 200, {"feedback": record.to_dict()})
 
 
 async def _handle_retrieval_diagnostics(

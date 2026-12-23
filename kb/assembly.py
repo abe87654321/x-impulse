@@ -27,6 +27,7 @@ from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.governance.content_safety import ContentSafetyService
+from kb.governance.feedback import FeedbackService, PostgresFeedbackRepository
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
@@ -140,6 +141,19 @@ def build_chat_service_from_env(
     )
 
 
+def build_feedback_service_from_env(
+    *,
+    dsn: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> FeedbackService:
+    env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
+    return FeedbackService(
+        PostgresFeedbackRepository(resolved_dsn),
+        audit=build_audit_store_from_env(resolved_dsn, env),
+    )
+
+
 def build_app_from_env(
     answers: AnswerService,
     *,
@@ -150,6 +164,7 @@ def build_app_from_env(
     return create_app(
         build_chat_service_from_env(answers, dsn=dsn, environ=environ),
         retrieval=retrieval,
+        feedback=build_feedback_service_from_env(dsn=dsn, environ=environ),
     )
 
 
@@ -221,6 +236,7 @@ __all__ = [
     "build_catalog_dependencies_from_env",
     "build_chat_service_from_env",
     "build_document_erasure_service_from_env",
+    "build_feedback_service_from_env",
     "build_hybrid_retrieval_service_from_env",
     "build_key_manager_from_env",
     "build_raw_store",
