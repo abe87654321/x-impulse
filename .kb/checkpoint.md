@@ -2,33 +2,35 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T04:49:25+00:00 |
-| HEAD | `1b5030f5f82e`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T04:59:49+00:00 |
+| HEAD | `cfce6aa5bb28`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`365 passed, 2 skipped, 28 deselected`（1.14s，无需数据库） |
-| 集成测试 | 实跑：`28 passed, 367 deselected`（17.82s，`make up` 后） |
+| 单元测试 | 实跑：`386 passed, 2 skipped, 30 deselected`（0.94s，无需数据库） |
+| 集成测试 | 实跑：`30 passed, 388 deselected`（18.87s，`make up` 后） |
 
 ## 1. 手头这一步
 
-按顺序完成检索链路剩余三个 P0 缺口（均按 ECC intent-driven + TDD：RED 测试提交 → GREEN 实现提交）：
+按顺序完成检索链路剩余 P1 四项（均按 ECC intent-driven + TDD：RED 测试 → GREEN 实现提交）：
 
-- **FR-04-01 查询理解**（RED 6758308 → GREEN 81d5bb7）：
-  `kb/retrieval/query_understanding.py::understand_query(question, *, now, history=())`：
-  意图分类（fact/procedure/comparison/enumeration/chitchat/other）、中文相对时间归一化
-  （`YYYY-MM-DD` / `YYYY-MM-DD~YYYY-MM-DD`）、基于历史的指代消解；`ChatService.ask/ask_stream`
-  先理解再交给 AnswerService，`queries` 行写 `lang`/`intent_class`（`raw_text`/`rewritten_text`
-  保持 NULL），`ChatService(clock=...)` 可注入时钟。
-- **FR-04-02 查询改写**（RED f632a31 → GREEN b51bbe5）：
-  `kb/retrieval/query_rewrite.py::rewrite_query(question, *, history=())`：追问特征（那/那么/还有/
-  另外/换成 开头或 呢 结尾）结合上一轮主题词与问句后缀改写；只取最近 `MAX_HISTORY_TURNS=10` 轮；
-  `ChatService.ask/ask_stream` 增加 `history` 参数；HTTP `/v1/ask`、`/v1/ask/stream` 接受可选
-  `history: string[]`。会话历史由调用方传入（不落库原文）。
-- **FR-04-12 检索诊断**（RED 74ff2c9 → GREEN 1b5030f）：
-  `kb/retrieval/diagnostics.py`（`RetrievalTrace` / `diagnose_retrieval`）；
-  `Retriever.retrieve_with_trace` / `HybridRetrievalService.retrieve_with_trace` 收集两路召回明细、
-  融合得分、二次校验拒绝计数、重排前后排序；`POST /v1/retrieval/diagnostics` 回放查询理解/改写+检索；
-  `create_app(service, retrieval=...)` / `build_app_from_env(answers, retrieval=...)` 装配；未注入返回 503。
-- TD-04 新增 §1·5、§1·6、§1·7 并更新边界清单。
+- **FR-04-03 查询扩展**（RED 00ee8f8 → GREEN e9c8937）：
+  `kb/retrieval/query_expansion.py`（`Glossary` / `parse_glossary_json` / `build_glossary_from_env` /
+  `expand_query`）；术语表来自 `KB_TERM_GLOSSARY`（内联 JSON）或 `KB_TERM_GLOSSARY_FILE`；
+  `ChatService(glossary=...)` 在改写后扩展查询，`build_chat_service_from_env` 自动装配。
+- **FR-04-10 时效性加权**（RED 020c406 → GREEN 80bd372）：
+  `fuse` 结果按 `(score 降序, source_updated_at 降序)` 排序，同分时更新时间更近排前；
+  无时间戳排最后。
+- **FR-04-11 权威度加权**（RED 248b1d3 → GREEN 843186a）：
+  `RetrievalConfig.authority_weight`（默认 0.2）+ `authoritative_doc_ids`；`fuse` 对权威文档
+  `score += authority_weight`；`kb/governance/retrieval_settings.py` 持久化 `retrieval.authoritative_doc_ids`
+  于 `service_settings`；`kb/api/admin_retrieval.py` 提供 `GET/PUT /admin/settings/retrieval`
+  （角色鉴权、agent PUT 403）；`HybridRetrievalService(settings=...)` 每请求读取。
+- **FR-04-13 参数在线调优**（GREEN cfce6aa）：
+  `RetrievalSettingsService` 扩展键 `retrieval.fusion` / `retrieval.bm25_weight` /
+  `retrieval.vector_weight` / `retrieval.top_k` / `retrieval.min_score`；`Retriever` 支持每调用
+  `config=` 覆盖；缓存键加入 `RetrievalConfig.cache_signature()`（调参不误命中旧缓存）；
+  `build_hybrid_retrieval_service_from_env` 注入 `PostgresSettingsStore`；集成测试验证
+  `min_score` 修改后即时生效。
+- TD-04 同步 §1·8、§2·2 补充、§2·5。
 
 ## 2. 试过并否决的
 
@@ -40,6 +42,8 @@
 | S3 `delete_prefix` 只做普通 DeleteObjects | 版本控制与 Object Lock 会让删除假成功；改为版本删除 + Object Lock 拒绝 + 中止 multipart（A-33） |
 | 保留期清除放在进程内 sleep 轮询 | 违反连接器/调度器职责划分；改为外部调度器调用的 `kb.retention` CLI（A-32） |
 | 诊断 trace 输出二次校验被拒的 chunk_id/doc_id | 被拒候选属于无权内容，暴露 ID 会泄露其存在；改为只输出拒绝计数 |
+| 调参只改内存配置或缓存键不含检索配置 | 多副本/缓存命中下不会即时生效；改为 `service_settings` 持久化 + 每请求读取 + `cache_signature` 进缓存键 |
+| `retrieval_settings` 顶层 import 到 `kb.retrieval.models` 与 pg_adapters 互导 | `kb/retrieval/__init__` 触发循环导入；pg_adapters 改为 TYPE_CHECKING 延迟导入 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35 的结论在 `.kb/decisions.md`。）
 
@@ -55,15 +59,16 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（6758308..1b5030f 共 6 个提交 + 本 ck-save；git push* 为 ask）
+# 1. 推送（00ee8f8..cfce6aa 共 8 个提交 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
-- 检索 P0 剩余候选（需先与用户确认）：
-  1. P1：FR-04-03 查询扩展（企业术语表）、FR-04-10 时效加权、FR-04-11 权威度加权、FR-04-13 参数在线调优。
-  2. FR-04-12 可视化前端面板 UI（当前交付 JSON 数据面与 `/v1/retrieval/diagnostics` 接口）。
-  3. 服务端持久化会话记忆需先实现 FR-12-16 的显式留存开启机制（当前 history 由调用方提供）。
+- 检索 FR-04 范围（01~13、14a、16、17）已完成实现；剩余候选（需先与用户确认）：
+  1. 管理面可视化 UI / 灰度发布（FR-08-11）与术语表管理界面（FR-08-04）——当前只有配置入口/API。
+  2. FR-04-12 诊断可视化前端面板 UI（当前为 JSON 数据面 + `/v1/retrieval/diagnostics`）。
+  3. 服务端持久化会话记忆需先实现 FR-12-16 显式留存机制（当前 `history` 由调用方提供）。
   4. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
+  5. 其他 FR 模块的 P0/P1 缺口（按用户优先级另行选择）。
 
 ## 5. 本次会话未解决的疑问
 
