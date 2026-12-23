@@ -29,6 +29,7 @@ from kb.governance.metering import InMemoryUsageMeter, UsageMeter, usage_record
 from kb.governance.rate_limit import ExtractionSignal, RateLimited, RateLimiter
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
+from kb.retrieval.query_expansion import Glossary, expand_query
 from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
 
@@ -95,6 +96,7 @@ class ChatService:
         meter: UsageMeter | None = None,
         subject_indexer: SubjectIndexer | None = None,
         clock: Callable[[], datetime] | None = None,
+        glossary: Glossary | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -105,6 +107,7 @@ class ChatService:
         self._meter: UsageMeter = meter or InMemoryUsageMeter()
         self._subject_indexer = subject_indexer
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._glossary = glossary or Glossary(entries=())
 
     async def ask(
         self,
@@ -130,6 +133,7 @@ class ChatService:
         answer_id = f"ans_{uuid.uuid4().hex}"
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
+        expanded = expand_query(rewritten.rewritten, self._glossary)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -142,7 +146,7 @@ class ChatService:
         )
 
         started = time.monotonic()
-        result = await self._answers.answer_with_evidence(ctx, rewritten.rewritten)
+        result = await self._answers.answer_with_evidence(ctx, expanded.expanded)
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
@@ -183,6 +187,7 @@ class ChatService:
         answer_id = f"ans_{uuid.uuid4().hex}"
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
+        expanded = expand_query(rewritten.rewritten, self._glossary)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -194,7 +199,7 @@ class ChatService:
             lang=understanding.lang,
         )
 
-        prepared = await self._answers.prepare_stream(ctx, rewritten.rewritten)
+        prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
         signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
         if signal.alert and self._limiter.config.slowdown_seconds:
             await asyncio.sleep(self._limiter.config.slowdown_seconds)

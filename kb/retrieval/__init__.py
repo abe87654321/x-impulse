@@ -38,6 +38,13 @@ from kb.retrieval.pg_adapters import (
     TenantAclRepository,
     load_audience_allowlist,
 )
+from kb.retrieval.query_expansion import (
+    Glossary,
+    QueryExpansion,
+    build_glossary_from_env,
+    expand_query,
+    parse_glossary_json,
+)
 from kb.retrieval.query_rewrite import (
     MAX_HISTORY_TURNS,
     QueryRewrite,
@@ -70,7 +77,12 @@ __all__ = [
     "AclRepository",
     "CrossEncoderReranker",
     "EvaluationCase",
+    "Glossary",
+    "QueryExpansion",
     "ChunkRecord",
+    "build_glossary_from_env",
+    "expand_query",
+    "parse_glossary_json",
     "ChunkRepository",
     "HybridRecall",
     "HybridRecallBackend",

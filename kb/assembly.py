@@ -39,6 +39,7 @@ from kb.indexing.vector_store import (
 from kb.retrieval.cache import build_query_cache_from_env
 from kb.retrieval.models import RetrievalConfig
 from kb.retrieval.pg_adapters import HybridRetrievalService, load_audience_allowlist
+from kb.retrieval.query_expansion import build_glossary_from_env
 from kb.retrieval.rerank import build_reranker_from_env
 
 
@@ -124,6 +125,7 @@ def build_chat_service_from_env(
         audit=build_audit_store_from_env(dsn, env),
         dsn=dsn,
         subject_indexer=build_subject_indexer_from_env(env),
+        glossary=build_glossary_from_env(env),
     )
 
 

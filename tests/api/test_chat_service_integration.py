@@ -316,9 +316,7 @@ def test_chat_expands_query_with_configured_glossary():
         answers = _RecordingAnswers()
         glossary = parse_glossary_json('{"报销": ["费用报销"]}')
         service = ChatService(answers, glossary=glossary)
-        asyncio.run(
-            service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary")
-        )
+        asyncio.run(service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary"))
 
         assert answers.questions == ["报销标准是什么？ 费用报销"]
     finally:

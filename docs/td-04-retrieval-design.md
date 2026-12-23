@@ -4,11 +4,11 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02、FR-04-04~09、FR-04-12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~09、FR-04-12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
-> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询扩展（FR-04-03）尚未实现，不在本文档规格内。
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。时效加权 / 权威度加权 / 参数在线调优（FR-04-10/11/13）见后续条目。
 
 ---
 
@@ -111,6 +111,23 @@ def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite
   未注入检索服务时返回 503 `diagnostics_unavailable`。
   装配：`create_app(service, retrieval=...)`；`build_app_from_env(answers, retrieval=...)`。
 - **缓存命中时**：`cache_hit=true`，两路明细为空（未重新召回），`fused` 为缓存候选。
+
+---
+
+## 1·8. 查询扩展 / Query Expansion（FR-04-03）
+
+实现：`kb/retrieval/query_expansion.py`（纯函数）；术语表由部署环境配置：
+
+- `KB_TERM_GLOSSARY`：内联 JSON（`{"报销": ["费用报销", "reimbursement"]}`）
+- `KB_TERM_GLOSSARY_FILE`：JSON 文件路径（与内联二选一；同时配置或非法 JSON 直接报错）
+- 都未配置 → 空术语表（不扩展）。
+
+`expand_query(question, glossary)`：按术语表顺序匹配（大小写不敏感；中文子串），命中术语后把
+其同义词追加到查询尾部（空格分隔），已在问句或已追加的同义词不重复追加；返回
+`QueryExpansion(original, expanded, matched_terms, added_terms)`。
+
+集成：`ChatService(glossary=...)`（组合根 `build_chat_service_from_env` 从环境读取），
+在查询改写之后、调用 `AnswerService` 之前执行；扩展后的文本只用于本次检索，不落库。
 
 ---
 
@@ -273,7 +290,7 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **查询扩展/时效加权/权威度加权/在线调优**（FR-04-03/10/11/13）尚未实现，不在本文档规格内。
+- **时效加权/权威度加权/在线调优**（FR-04-10/11/13）尚未实现，不在本文档规格内。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。
