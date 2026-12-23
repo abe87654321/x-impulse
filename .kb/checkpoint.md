@@ -2,11 +2,11 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:49:50+00:00 |
-| HEAD | `f098fa34b137`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:54:19+00:00 |
+| HEAD | `0e0aca396faf`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`407 passed, 2 skipped, 38 deselected`（0.93s，无需数据库） |
-| 集成测试 | 实跑：`38 passed, 409 deselected`（22.10s，`make up` 后） |
+| 单元测试 | 实跑：`409 passed, 2 skipped, 41 deselected`（1.38s，无需数据库） |
+| 集成测试 | 实跑：`41 passed, 411 deselected`（27.03s，`make up` 后） |
 
 ## 1. 手头这一步
 
@@ -47,6 +47,14 @@
   `kb/api/admin_sources.py` `create_admin_sources_app`：`GET/POST /admin/sources`、
   `GET/PUT/DELETE /admin/sources/{id}`（knowledge_admin/system_admin 可写，security_auditor 等可读，
   agent 写操作 403，404/409/400 状态码映射）。
+- **FR-08-02/08-03 文档管理浏览与一键屏蔽**（GREEN 0e0aca3）：
+  `kb/indexing/document_admin.py::DocumentAdminService`（list_documents 支持 source_id/status/分页、
+  get_document 含 chunks 解析结果、takedown_document/takedown_source：置 `status='taken_down'` +
+  删除向量库文档 + 按 chunk_id 失效检索缓存；不存在抛 `DocumentNotFoundError`）；
+  `kb/api/admin_documents.py`：`GET /admin/documents`、`GET /admin/documents/{id}`、
+  `POST /admin/documents/{id}/takedown`、`POST /admin/sources/{source_id}/takedown`
+  （角色与 agent 限制同上）；`HybridRecallBackend._vector` 补 `status == 'indexed'` 过滤。
+  FR-08-02 的“单篇重跑”暂未实现（重跑需重新从连接器拉取文档，见剩余候选）。
 
 ## 2. 试过并否决的
 
@@ -77,13 +85,13 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（f098fa3 + 本 ck-save；git push* 为 ask）
+# 1. 推送（0e0aca3 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
 - 剩余候选（需先与用户确认）：
-  1. FR-08 管理后台其余 P0 项：FR-08-02 文档管理/重跑、FR-08-03 文档屏蔽、FR-08-05 敏感词管理、
-     FR-08-07 反馈处理、FR-08-10 用量分析看板、FR-08-12 系统监控。
+  1. FR-08 管理后台其余 P0/P1 项：FR-08-02 的“单篇重跑”、FR-08-05 敏感词管理、FR-08-07 反馈处理、
+     FR-08-10 用量分析看板、FR-08-12 系统监控、FR-08-06 精选问答管理、FR-08-08 知识盲区报告。
   2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
   3. 其他 FR 模块缺口——按用户优先级选择。
 
