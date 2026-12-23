@@ -323,6 +323,37 @@ def test_chat_expands_query_with_configured_glossary():
         _cleanup()
 
 
+def test_chat_uses_managed_glossary_from_settings():
+    from kb.governance.retrieval_settings import GLOSSARY_KEY, RetrievalSettingsService
+    from kb.governance.settings_service import ROLE_SYSTEM_ADMIN
+    from kb.governance.settings_store import InMemorySettingsStore
+
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        settings = RetrievalSettingsService(InMemorySettingsStore())
+        asyncio.run(
+            settings.update(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                {GLOSSARY_KEY: {"报销": ["费用报销"]}},
+                updated_by="admin",
+            )
+        )
+        answers = _RecordingAnswers()
+        service = ChatService(answers, retrieval_settings=settings)
+        asyncio.run(
+            service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary2")
+        )
+
+        assert answers.questions == ["报销标准是什么？ 费用报销"]
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(

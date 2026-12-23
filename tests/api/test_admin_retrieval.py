@@ -99,6 +99,26 @@ async def test_admin_retrieval_updates_tuning_parameters():
     assert status == 400
 
 
+async def test_admin_retrieval_updates_glossary():
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    app = create_admin_retrieval_app(service)
+    body = json.dumps(
+        {"updates": {"retrieval.term_glossary": {"报销": ["费用报销"]}}}
+    ).encode()
+
+    status, payload = await _call(
+        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
+    )
+    assert status == 200
+    assert payload["values"]["retrieval.term_glossary"] == {"报销": ["费用报销"]}
+
+    status, payload = await _call(
+        app, "GET", "/admin/settings/retrieval", headers=_headers()
+    )
+    assert status == 200
+    assert payload["values"]["retrieval.term_glossary"] == {"报销": ["费用报销"]}
+
+
 async def test_admin_retrieval_rejects_non_admin_agent_and_bad_values():
     service = RetrievalSettingsService(InMemorySettingsStore())
     app = create_admin_retrieval_app(service)

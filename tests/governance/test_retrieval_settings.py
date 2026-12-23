@@ -6,6 +6,7 @@ import pytest
 
 from kb.governance.retrieval_settings import (
     AUTHORITATIVE_DOCS_KEY,
+    GLOSSARY_KEY,
     RetrievalSettingsError,
     RetrievalSettingsService,
     apply_retrieval_overrides,
@@ -17,6 +18,7 @@ from kb.governance.settings_service import (
 )
 from kb.governance.settings_store import InMemorySettingsStore
 from kb.retrieval.models import RetrievalConfig
+from kb.retrieval.query_expansion import Glossary, expand_query
 
 
 def _base() -> RetrievalConfig:
@@ -90,6 +92,35 @@ def test_apply_tuning_overrides_rejects_invalid_values() -> None:
     ):
         with pytest.raises(RetrievalSettingsError):
             apply_retrieval_overrides(_base(), overrides)
+
+
+def test_glossary_override_is_not_part_of_retrieval_config() -> None:
+    assert apply_retrieval_overrides(
+        _base(), {GLOSSARY_KEY: {"报销": ["费用报销"]}}
+    ) == _base()
+
+
+async def test_glossary_setting_round_trip_and_default() -> None:
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    default = Glossary(entries=(("默认", ("默认同义",)),))
+
+    assert await service.glossary_for("t1", default) is default
+
+    await service.update(
+        [ROLE_SYSTEM_ADMIN],
+        "t1",
+        {GLOSSARY_KEY: {"报销": ["费用报销"]}},
+        updated_by="admin",
+    )
+    glossary = await service.glossary_for("t1", default)
+    assert expand_query("报销标准", glossary).expanded == "报销标准 费用报销"
+    assert glossary is not default
+
+    for bad in ({"报销": "费用报销"}, {"": ["x"]}, {"报销": [""]}, ["报销"]):
+        with pytest.raises(RetrievalSettingsError):
+            await service.update(
+                [ROLE_SYSTEM_ADMIN], "t1", {GLOSSARY_KEY: bad}, updated_by="admin"
+            )
 
 
 async def test_partial_updates_merge_with_existing_overrides() -> None:
