@@ -304,6 +304,27 @@ def test_chat_rewrites_follow_up_with_supplied_history():
         _cleanup()
 
 
+def test_chat_expands_query_with_configured_glossary():
+    from kb.retrieval.query_expansion import parse_glossary_json
+
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        answers = _RecordingAnswers()
+        glossary = parse_glossary_json('{"报销": ["费用报销"]}')
+        service = ChatService(answers, glossary=glossary)
+        asyncio.run(
+            service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary")
+        )
+
+        assert answers.questions == ["报销标准是什么？ 费用报销"]
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(
