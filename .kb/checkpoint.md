@@ -2,40 +2,34 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T12:54:16+00:00 |
-| HEAD | `d1c152c0fcfd`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T13:06:42+00:00 |
+| HEAD | `973d85b4167b`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`463 passed, 2 skipped, 55 deselected`（0.95s，无需数据库） |
-| 集成测试 | 实跑：`55 passed, 465 deselected`（30.31s，`make up` 后；已应用迁移 0004、0005） |
+| 单元测试 | 实跑：`465 passed, 2 skipped, 56 deselected`（1.43s，无需数据库） |
+| 集成测试 | 实跑：`56 passed, 467 deselected`（31.00s，`make up` 后；已应用迁移 0004、0005） |
 
 ## 1. 手头这一步
 
-- **FR-14-04/06/08 生成式 AI 合规**（`d1c152c`）：
-  - `kb/governance/ai_compliance.py`：
-    - 设置键 `compliance.forbidden_topics`（禁答关键词列表，去重、角色鉴权）；
-      `compliance.aigc_label`（`enabled` + `text`，默认关闭）；
-    - `match_forbidden` 大小写不敏感子串匹配；
-    - `record_blocked` 写 audit category=security action=`forbidden_topic_blocked`；
-    - `submit_appeal` 写 audit action=`interception_appeal`。
-  - `ChatService.ask/ask_stream` 在检索/精选问答前检查禁答话题，命中返回拒答
-    （refusal_reason=`forbidden_topic`）并记审计；启用 AIGC 标识时非拒答答案文本追加标识，
-    流式输出追加一条标识 sentence 事件（审计 source 记 `forbidden_topic` / `curated_qa` / 默认 retrieval）。
-  - `kb/api/admin_compliance.py`：`GET /admin/compliance/settings`、
-    `PUT /admin/compliance/forbidden-topics`、`PUT /admin/compliance/aigc-label`
-    （agent 写 403）；`admin_app.py` 新增 `/admin/compliance` 路由。
-  - `kb/api/app.py`：新增 `POST /v1/interception-appeals`（需 `x-principal-id`，
-    body tenant_id/query_id/reason，写审计；未注入服务 503）。
-  - `build_chat_service_from_env` / `build_app_from_env` / `build_admin_app_from_env`
-    均已注入 AiComplianceService。
-  - 证据文档 `docs/tdd-ai-compliance.md`；`docs/progress.md` 更新为 463 单测 / 55 集成。
+- **FR-14-09 模型行为可解释**（`973d85b`）：
+  - `kb/governance/answer_explain.py`：`AnswerExplainService` / `PostgresAnswerExplainRepository`
+    / `AnswerExplanation` / `AnswerNotFoundError`；按 answer_id 联表回放：
+    - answer（text/refused/refusal_reason/model/latency/ttft/created_at）
+    - query（principal/actor/assurance/channel/raw_text（仅留存时非空）/text_hash/text_length/
+      intent_class/rewritten_text 等）
+    - citations（locator + `chunk_content_hash`/`chunk_version`/`doc_version` 证据快照）
+    - audit_events（target 指 answer/query 或 payload.query_id 匹配，倒序最多 100 条）
+  - `kb/api/admin_explain.py`：`GET /admin/answers/{answer_id}/explain`；读者角色含
+    knowledge_admin/system_admin/security_auditor/implementation_consultant/expert；
+    不存在的答案 404。
+  - `admin_app.py` 新增 `/admin/answers/*/explain` 路由；`build_admin_app_from_env` 已注入。
+  - 证据文档 `docs/tdd-answer-explain.md`；`docs/progress.md` 更新为 465 单测 / 56 集成。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| 禁答话题用 LLM/语义分类 | 当前无分类模型依赖且需要确定性可审计；先做确定性关键词子串匹配并记录 topic |
-| AIGC 标识写到全局响应 header | 需求要求输出内容标注且方式可配置；改为在答案文本/流式句子中追加配置文本 |
-| 拦截申诉新建表 | 只读合规留痕走 `audit_log` 的 security category 即可满足审计核查，避免无必要迁移 |
+| 回放时重新调用检索/生成 | 线上答案可能是历史证据快照，重跑无法证明“当时依据了什么”；改为读库内 answer/citation/audit 快照 |
+| 新建 explanations 表 | 现有 answers/queries/citations/audit_log 已足够还原链路，避免无必要迁移 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35/A-36/A-37 的结论在 `.kb/decisions.md`。）
 
@@ -57,7 +51,7 @@ git push origin master
 ```
 
 - 可选后续：FR-14-05 知识来源授权依据记录与入库阻断、FR-14-07 人工干预（答案下架/紧急停用类问答）、
-  FR-14-09 答案可解释回放；FR-15-01/02 结构化日志与全链路 trace、FR-15-04 删除链路实时可观测；
+  FR-15-01/02 结构化日志与全链路 trace、FR-15-04 删除链路实时可观测；
   Q-16 评测集到位后标定融合权重/Top-K/重排。需先确认优先级。
 - 本轮未做 `mypy` 全量检查；新增文件 `ruff check` 已通过。
 
