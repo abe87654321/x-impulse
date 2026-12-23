@@ -2,24 +2,33 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T04:34:29+00:00 |
-| HEAD | `2040e671545d`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T04:49:25+00:00 |
+| HEAD | `1b5030f5f82e`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`329 passed, 2 skipped, 25 deselected`（0.78s，无需数据库） |
-| 集成测试 | 实跑：`25 passed, 331 deselected`（15.24s，`make up` 后） |
+| 单元测试 | 实跑：`365 passed, 2 skipped, 28 deselected`（1.14s，无需数据库） |
+| 集成测试 | 实跑：`28 passed, 367 deselected`（17.82s，`make up` 后） |
 
 ## 1. 手头这一步
 
-- **已完成（3f4972b）**：补 TD-04 检索与重排技术设计（`docs/td-04-retrieval-design.md`），
-  覆盖 PRD v1.7/v1.8 缺口的 **FR-04-05 融合权重默认取向（偏 BM25）**与 **FR-04-17 双深度召回基线
-  （recall@10 / recall@50）**及 FR-04-08 重排条件启用判据；同步 TD-01/TD-03 上游 PRD v1.8 与交叉引用，
-  AGENTS.md / SETUP.md 文档路由表加入 TD-04。
-- **已完成（2040e67）**：`build_hybrid_retrieval_service_from_env` 接 `build_reranker_from_env`：
-  `KB_RERANK_ENABLED` 为总开关——开启时注入重排器并把 `RetrievalConfig.rerank_enabled` 拉起
-  （config 未传入时一并构造并读 `audience_allowlist`）；未开启不注入，显式要求重排器却缺失由构造报错。
-  新增 3 条单测（`tests/test_assembly.py`）。
-- **开发环境**：本机 docker compose 已是 `postgres:17-alpine` @ 5433（5432 被 OpenFoundry 占用）；
-  `make up` 起 postgres 17.12 + qdrant，0002/0003 迁移已应用，表数 31。
+按顺序完成检索链路剩余三个 P0 缺口（均按 ECC intent-driven + TDD：RED 测试提交 → GREEN 实现提交）：
+
+- **FR-04-01 查询理解**（RED 6758308 → GREEN 81d5bb7）：
+  `kb/retrieval/query_understanding.py::understand_query(question, *, now, history=())`：
+  意图分类（fact/procedure/comparison/enumeration/chitchat/other）、中文相对时间归一化
+  （`YYYY-MM-DD` / `YYYY-MM-DD~YYYY-MM-DD`）、基于历史的指代消解；`ChatService.ask/ask_stream`
+  先理解再交给 AnswerService，`queries` 行写 `lang`/`intent_class`（`raw_text`/`rewritten_text`
+  保持 NULL），`ChatService(clock=...)` 可注入时钟。
+- **FR-04-02 查询改写**（RED f632a31 → GREEN b51bbe5）：
+  `kb/retrieval/query_rewrite.py::rewrite_query(question, *, history=())`：追问特征（那/那么/还有/
+  另外/换成 开头或 呢 结尾）结合上一轮主题词与问句后缀改写；只取最近 `MAX_HISTORY_TURNS=10` 轮；
+  `ChatService.ask/ask_stream` 增加 `history` 参数；HTTP `/v1/ask`、`/v1/ask/stream` 接受可选
+  `history: string[]`。会话历史由调用方传入（不落库原文）。
+- **FR-04-12 检索诊断**（RED 74ff2c9 → GREEN 1b5030f）：
+  `kb/retrieval/diagnostics.py`（`RetrievalTrace` / `diagnose_retrieval`）；
+  `Retriever.retrieve_with_trace` / `HybridRetrievalService.retrieve_with_trace` 收集两路召回明细、
+  融合得分、二次校验拒绝计数、重排前后排序；`POST /v1/retrieval/diagnostics` 回放查询理解/改写+检索；
+  `create_app(service, retrieval=...)` / `build_app_from_env(answers, retrieval=...)` 装配；未注入返回 503。
+- TD-04 新增 §1·5、§1·6、§1·7 并更新边界清单。
 
 ## 2. 试过并否决的
 
@@ -30,6 +39,7 @@
 | 无设置时用 `BackupPolicy` 推荐默认值构造轮转 | 会把「推荐默认」当成「已接入」，删除证明误报 LOGICAL_DONE；改为必须显式配置 `backup_system`（A-35） |
 | S3 `delete_prefix` 只做普通 DeleteObjects | 版本控制与 Object Lock 会让删除假成功；改为版本删除 + Object Lock 拒绝 + 中止 multipart（A-33） |
 | 保留期清除放在进程内 sleep 轮询 | 违反连接器/调度器职责划分；改为外部调度器调用的 `kb.retention` CLI（A-32） |
+| 诊断 trace 输出二次校验被拒的 chunk_id/doc_id | 被拒候选属于无权内容，暴露 ID 会泄露其存在；改为只输出拒绝计数 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35 的结论在 `.kb/decisions.md`。）
 
@@ -45,16 +55,15 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（3f4972b、2040e67 + 本 ck-save 提交未推；git push* 已从 deny 改为 ask，经确认可推）
+# 1. 推送（6758308..1b5030f 共 6 个提交 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
-- 检索相关交付已完成一轮；剩余候选（需先与用户确认）：
-  1. 检索链路 P0 缺口：**FR-04-01 查询理解**、**FR-04-02 查询改写**、**FR-04-12 检索诊断面板**（均未实现）；
-     P1：FR-04-03 查询扩展、FR-04-10 时效加权、FR-04-11 权威度加权、FR-04-13 参数在线调优。
-  2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
-  3. 两路召回当前在 `HybridRecallBackend.search` 中顺序 `await`（PRD FR-04-04 写"并行"；结果一致，
-     如需严格并行可改 `asyncio.gather`，已在 TD-04 §7 记为已知边界）。
+- 检索 P0 剩余候选（需先与用户确认）：
+  1. P1：FR-04-03 查询扩展（企业术语表）、FR-04-10 时效加权、FR-04-11 权威度加权、FR-04-13 参数在线调优。
+  2. FR-04-12 可视化前端面板 UI（当前交付 JSON 数据面与 `/v1/retrieval/diagnostics` 接口）。
+  3. 服务端持久化会话记忆需先实现 FR-12-16 的显式留存开启机制（当前 history 由调用方提供）。
+  4. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
 
 ## 5. 本次会话未解决的疑问
 
