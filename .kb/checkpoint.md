@@ -2,38 +2,41 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T13:51:19+00:00 |
-| HEAD | `65f26ab18241`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T14:02:11+00:00 |
+| HEAD | `6b9567413954`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`500 passed, 2 skipped, 63 deselected`（1.02s，无需数据库） |
-| 集成测试 | 实跑：`63 passed, 502 deselected`（36.17s，`make up` 后；已应用迁移 0004~0010） |
+| 单元测试 | 实跑：`505 passed, 2 skipped, 66 deselected`（1.27s，无需数据库） |
+| 集成测试 | 实跑：`66 passed, 507 deselected`（34.56s，`make up` 后；已应用迁移 0004~0010） |
 
 ## 1. 手头这一步
 
-- **FR-07 剩余增强**（`65f26ab`）：
-  - 迁移 `migrations/0010_user_favorites.sql` 新增 `user_favorites`（表数 36；Makefile/CI 同步）。
-  - `kb/api/user_library.py`：服务端收藏（校验答案提问人或管理角色）与历史
-    （原文仅按留存策略展示），`GET/POST /v1/favorites`、`DELETE /v1/favorites/{id}`、
-    `GET /v1/history`。
-  - `kb/api/sidebar_ui.py`：`GET /sidebar` 坐席侧边栏嵌入组件。
-  - `kb/api/channel_outbound.py`：WeCom/DingTalk/Slack 主动回推 sender，
-    `build_channel_senders_from_env`（`KB_WECOM_WEBHOOK_URL` / `KB_DINGTALK_WEBHOOK_URL` /
-    `KB_SLACK_BOT_TOKEN` / `KB_SLACK_API_BASE`）；webhook 响应新增 `reply_sent/reply_error`，
-    未配置 sender 不伪造发送。
-  - `kb/api/session_export.py`：`GET /v1/sessions/{id}/export?format=markdown|html`，
-    校验会话所有权/管理角色；HTML 可浏览器打印为 PDF。
-  - `kb/api/app.py`、`kb/assembly.py` 已接入上述服务；TDD 证据
-    `docs/tdd-fr07-remaining.md`；`.kb/decisions.md` 新增 A-42；`docs/progress.md` 更新为
-    500 单测 / 63 集成 / 36 表。
+按推荐优先级 1→2→3 完成：
+
+1. **集成测试补强**：
+   - `tests/api/test_user_library_integration.py`：收藏/历史 Postgres 持久化与所有权；
+   - `tests/api/test_session_export_integration.py`：会话导出 Postgres 查询/权限；
+   - `tests/governance/test_operations_dashboard_integration.py`：运营看板 SQL 指标与检索失败 Top-N。
+2. **FR-07 渠道签名校验 + 门户接服务端历史/收藏**：
+   - `kb/api/channels.py` 新增 `verify_channel_signature`（WeCom SHA1、
+     DingTalk HMAC-SHA256 base64、Slack v0 HMAC + 时间戳窗口；仅配置密钥时启用）；
+   - webhook 处理器先验签再解析 JSON，签名错误返回 401；`build_app_from_env` 传入环境密钥；
+   - `kb/api/portal_ui.py` 门户调用 `/v1/history`、`/v1/favorites` 同步服务端历史/收藏。
+3. **FR-16-05 索引侧资源隔离策略**：
+   - `kb/governance/resource_isolation.py`：`ResourceIsolationService`（配置存
+     `service_settings` 键 `resources.index_gpu_window`：enabled/window_start/window_end/
+     max_index_concurrency/query_reserved_capacity_pct；`admit` 判定窗口与下次窗口时间）；
+   - `IndexingPipeline` 新增 `index_gate`，窗口外抛 `IndexingDeferredError`（调度器延后，不 sleep）；
+   - 管理面 `kb/api/admin_resource_isolation.py`：`GET/PUT /admin/settings/resource-isolation`；
+     `admin_app.py`/`assembly.py` 已接入。
+   - 证据文档 `docs/tdd-fr07-fr16-followup.md`；`docs/progress.md` 更新为 505 单测 / 66 集成。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| 服务端历史默认存提问原文 | 违反 FR-12-16 默认不留存；历史接口只在 `raw_text` 已留存时返回原文，否则显示“未留存”占位 |
-| 渠道 webhook 未配置凭据时假装已回推 | 会误导；`reply_sent` 明确 false，配置 sender 后才发送并返回结果 |
-| 引入 PDF 渲染库输出 PDF | 当前无依赖、中文字体依赖重；实现 Markdown + 可打印 HTML，由浏览器打印生成 PDF |
-| 收藏不校验权限 | 会允许收藏他人答案；通过答案 owner + 管理角色校验 |
+| 窗口外让 pipeline sleep 等待 | 违反 I-9（连接器/流水线不自行 sleep 重试，重试归调度器）；改为抛 `IndexingDeferredError` |
+| 未配置渠道密钥也强制验签 | 会让开发/测试环境无法接收 webhook；改为配置密钥才校验，并在文档明确 |
+| 门户继续只用 localStorage | FR-07-08 要求服务端历史/收藏；门户改为调用 `/v1/history`、`/v1/favorites`，localStorage 仅降级缓存 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-42 的结论在 `.kb/decisions.md`。）
 
@@ -54,12 +57,12 @@ git push origin master
 .venv/bin/pytest -m integration -q
 ```
 
-- 剩余可选：IM 渠道签名校验与真实平台凭据联调；侧边栏与门户前端 E2E；
-  FR-10-04/FR-07 新表 Postgres 集成测试补充；FR-14-10（P2）按用户要求暂不做；
-  PRD 其余 Phase 2/3 项与 Q-16 阻塞项。
+- 剩余可选：真实 GPU 并发调度需接运行时调度器；渠道主动回推平台真实凭据联调；
+  FR-14-10（P2）按用户要求暂不做；`mypy` 全量；PRD 其他 Phase 2/3 项需确认优先级。
 
 ## 5. 本次会话未解决的疑问
 
-- 本轮新增的 `user_favorites`、会话导出仓库仅做了 API/单元测试，未补 Postgres 集成测试。
-- 渠道主动回推仅实现 sender 与响应状态，未做平台签名校验。
+- FR-16-05 `max_index_concurrency` / `query_reserved_capacity_pct` 当前仅作为配置与策略输出，
+  实际并发限流/GPU 优先级需运行时调度器消费该策略。
+- 门户前端与服务端历史/收藏仅 API/静态页面断言，未做浏览器 E2E。
 - 生产环境需应用迁移 `0004`~`0010`。

@@ -3,7 +3,7 @@
 | 阶段 | 提交 | 结果 |
 | --- | --- | --- |
 | 集成测试补强 | 本次提交 | 新增 user_favorites / 会话导出 / 运营看板 Postgres 集成测试 3 条通过 |
-| RED | `test: FR-07 渠道签名校验测试（RED）` | `ChannelSignatureError` 不存在 |
+| RED（测试先行） | 未单独提交 | `ImportError: ChannelSignatureError` |
 | GREEN | 本次提交 | 渠道签名校验与门户服务端同步通过 |
 | GREEN | 本次提交 | FR-16-05 资源隔离策略与 pipeline gate 通过；全量单测 `505 passed, 2 skipped`；集成 `66 passed` |
 
