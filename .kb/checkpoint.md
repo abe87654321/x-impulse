@@ -2,24 +2,27 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:08:38+00:00 |
-| HEAD | `30b244c2015c`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:11:52+00:00 |
+| HEAD | `b752cc8d8d2e`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`392 passed, 2 skipped, 34 deselected`（0.95s，无需数据库） |
-| 集成测试 | 实跑：`34 passed, 394 deselected`（22.29s，`make up` 后） |
+| 单元测试 | 实跑：`396 passed, 2 skipped, 34 deselected`（0.99s，无需数据库） |
+| 集成测试 | 实跑：`34 passed, 398 deselected`（20.68s，`make up` 后） |
 
 ## 1. 手头这一步
 
 - **FR-08-04 术语表管理**（GREEN 8152a68）：`retrieval.term_glossary` 持久化于
-  `service_settings`（`RetrievalSettingsService.glossary_for`），管理 API
-  `GET/PUT /admin/settings/retrieval` 可维护；`ChatService(retrieval_settings=...)` 每请求读取，
-  `build_chat_service_from_env` 注入 `PostgresSettingsStore`，修改即时生效。
+  `service_settings`（`RetrievalSettingsService.glossary_for`），管理 API 可维护；
+  `ChatService(retrieval_settings=...)` 每请求读取，修改即时生效。
 - **FR-12-16 显式留存开关 + FR-05-10 服务端会话记忆**（GREEN 30b244c）：
-  `ChatService(retain_raw_questions=False)` 默认仍不落原文；只有显式
-  `KB_RETAIN_RAW_QUESTIONS=true`（`retain_raw_questions_from_env`，非法值报错）时：
-  `queries.raw_text` / `rewritten_text` 落库；请求未传 `history` 时自动从 `queries` 加载同会话
-  最近 10 轮 `raw_text` 参与改写；审计 query payload 记 `raw_retained` 标志（不记原文）。
-- TD-04 同步 §1·6、§2·5、§7。
+  `KB_RETAIN_RAW_QUESTIONS=true` 时落 `raw_text`/`rewritten_text` 并自动加载最近 10 轮历史；
+  默认关闭；审计 query payload 记 `raw_retained`。
+- **FR-08-11 灰度发布 + 可视化配置页**（GREEN b752cc8）：
+  `RetrievalSettingsService.update(..., rollout_percent=1..99)` 写入 `retrieval.staged`；
+  `config_for`/`glossary_for` 按 `sha256(tenant\x00cohort_key)%100 < percent` 分桶
+  （`HybridRetrievalService`/`ChatService` 传 `ctx.principal.id`，无主体不进灰度）；
+  `promote`/`discard`；`SettingsStore` 增加 `delete`；管理 API 增加 GET 返回 `staged`、
+  PUT `rollout_percent`、POST `promote`/`discard`、`GET /admin/settings/retrieval/ui` 单页 HTML
+  （参数 + 术语表 + 灰度操作）。TD-04 同步 §2·5。
 
 ## 2. 试过并否决的
 
@@ -34,6 +37,7 @@
 | 调参只改内存配置或缓存键不含检索配置 | 多副本/缓存命中下不会即时生效；改为 `service_settings` 持久化 + 每请求读取 + `cache_signature` 进缓存键 |
 | `retrieval_settings` 顶层 import 到 `kb.retrieval.models` 与 pg_adapters 互导 | `kb/retrieval/__init__` 触发循环导入；pg_adapters 改为 TYPE_CHECKING 延迟导入 |
 | 默认落问题原文以支持多轮改写 | 违反 FR-12-16 默认不留存；改为显式 `KB_RETAIN_RAW_QUESTIONS=true` 开关，默认仅用调用方 `history` |
+| 灰度发布直接改生效值或随机采样（不稳定） | 同一主体在灰度期间行为会抖动；改为按 `sha256(tenant+principal)%100` 稳定分桶 + `retrieval.staged` 暂存、promote/discard |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35 的结论在 `.kb/decisions.md`。）
 
@@ -49,15 +53,15 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（8152a68..30b244c 共 2 个 GREEN 提交 + 本 ck-save；git push* 为 ask）
+# 1. 推送（b752cc8 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
 - 剩余候选（需先与用户确认）：
-  1. 管理面可视化 UI / 灰度发布（FR-08-11）、术语表管理界面（FR-08-04 的界面部分）。
-  2. FR-04-12 诊断可视化前端面板 UI（当前为 JSON 数据面 + `/v1/retrieval/diagnostics`）。
-  3. FR-12-16 改成管理面可切换开关并让「开启留存」动作本身入独立审计事件（当前为部署级环境开关，
+  1. FR-04-12 诊断可视化前端面板 UI（当前为 JSON 数据面 + `/v1/retrieval/diagnostics`）。
+  2. FR-12-16 改成管理面可切换开关并让「开启留存」动作本身入独立审计事件（当前为部署级环境开关，
      审计仅在查询 payload 记 `raw_retained`）。
+  3. FR-08-11 的生成参数可视化配置部分（当前配置页只覆盖检索参数与术语表）。
   4. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
   5. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
      及其他 FR 模块缺口——按用户优先级选择。
