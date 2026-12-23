@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from kb.api.admin_app import create_admin_app
+from kb.api.answer_access import AnswerAccessService, PostgresAnswerAccessRepository
 from kb.api.app import ASGIApp, create_app
 from kb.api.chat_service import ChatService, retain_raw_questions_from_env
 from kb.audit.writer import build_audit_store_from_env
@@ -341,6 +342,7 @@ def build_app_from_env(
             PostgresSettingsStore(resolved_dsn),
             audit=build_audit_store_from_env(resolved_dsn, env),
         ),
+        answer_access=AnswerAccessService(PostgresAnswerAccessRepository(resolved_dsn)),
     )
 
 

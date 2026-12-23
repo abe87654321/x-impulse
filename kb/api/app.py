@@ -15,7 +15,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
 
+from kb.api.answer_access import (
+    AnswerAccessService,
+    AnswerNotFound,
+    PermissionDenied,
+)
+from kb.api.channels import SUPPORTED_CHANNELS, parse_channel_payload
 from kb.api.chat_service import ChatService, ChatStreamEvent
+from kb.api.portal_ui import PORTAL_HTML
 from kb.governance.ai_compliance import AiComplianceError, AiComplianceService
 from kb.governance.feedback import FeedbackError, FeedbackService
 from kb.governance.observability import ObservabilityError, ObservabilityService
@@ -35,6 +42,7 @@ def create_app(
     feedback: FeedbackService | None = None,
     observability: ObservabilityService | None = None,
     ai_compliance: AiComplianceService | None = None,
+    answer_access: AnswerAccessService | None = None,
 ) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -44,6 +52,10 @@ def create_app(
 
         if method == "GET" and path == "/health":
             await _json(send, 200, {"status": "ok"})
+            return
+
+        if method == "GET" and path in {"/", "/portal"}:
+            await _html(send, PORTAL_HTML)
             return
 
         if method == "GET" and path == "/metrics":
@@ -68,6 +80,18 @@ def create_app(
 
         if method == "POST" and path == "/v1/interception-appeals":
             await _handle_interception_appeal(ai_compliance, scope, receive, send)
+            return
+
+        if method == "POST" and path == "/v1/retrieval":
+            await _handle_open_retrieval(service, retrieval, scope, receive, send)
+            return
+
+        if method == "GET" and path.startswith("/v1/answers/"):
+            await _handle_answer_lookup(answer_access, scope, send, path)
+            return
+
+        if method == "POST" and path.startswith("/v1/channels/"):
+            await _handle_channel_webhook(service, scope, receive, send, path)
             return
 
         if method == "POST" and path == "/v1/retrieval/diagnostics":
@@ -203,6 +227,170 @@ async def _handle_ask_stream(
     finally:
         await stream.aclose()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _handle_open_retrieval(
+    service: ChatService,
+    retrieval: RetrievalTraced | None,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal = headers.get("x-principal-id")
+    if not principal:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if retrieval is None:
+        await _json(send, 503, {"error": "retrieval_unavailable"})
+        return
+    try:
+        payload = json.loads(await _read_body(receive) or b"{}")
+        tenant_id = str(payload["tenant_id"])
+        question = str(payload["question"])
+        k = payload.get("k")
+        if k is not None:
+            k = int(k)
+    except (KeyError, TypeError, ValueError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    channel = headers.get("x-channel", "api")
+    ctx = _context(principal, channel)
+    try:
+        await service.enforce_rate_limit(
+            ctx,
+            tenant_id,
+            channel=channel,
+            session_id=headers.get("x-session-id", "retrieval"),
+        )
+    except RateLimited as exc:
+        await _rate_limited(send, exc)
+        return
+    try:
+        results, _trace = await retrieval.retrieve_with_trace(ctx, question, k=k)
+    except Exception:  # noqa: BLE001
+        await _json(send, 500, {"error": "internal_error"})
+        return
+    await _json(
+        send,
+        200,
+        {
+            "results": [
+                {
+                    "chunk_id": item.record.chunk_id,
+                    "doc_id": item.record.doc_id,
+                    "title": item.record.title,
+                    "content": item.record.content,
+                    "score": item.score,
+                    "page_no": item.record.page_no,
+                    "section_path": item.record.section_path,
+                }
+                for item in results
+            ]
+        },
+    )
+
+
+async def _handle_answer_lookup(
+    answer_access: AnswerAccessService | None,
+    scope: dict[str, Any],
+    send: Send,
+    path: str,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal = headers.get("x-principal-id")
+    if not principal:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if answer_access is None:
+        await _json(send, 503, {"error": "answer_lookup_unavailable"})
+        return
+    answer_id = path[len("/v1/answers/") :]
+    if not answer_id or "/" in answer_id:
+        await _json(send, 404, {"error": "not_found"})
+        return
+    tenant_id = headers.get("x-tenant-id", "")
+    if not tenant_id:
+        await _json(send, 400, {"error": "missing_tenant"})
+        return
+    roles = [r.strip() for r in headers.get("x-roles", "").split(",") if r.strip()]
+    try:
+        data = await answer_access.get(
+            tenant_id, answer_id, principal, roles=roles
+        )
+    except AnswerNotFound:
+        await _json(send, 404, {"error": "answer_not_found"})
+        return
+    except PermissionDenied:
+        await _json(send, 403, {"error": "forbidden"})
+        return
+    await _json(send, 200, data)
+
+
+async def _handle_channel_webhook(
+    service: ChatService,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+    path: str,
+) -> None:
+    parts = path.strip("/").split("/")
+    if len(parts) != 4 or parts[0:2] != ["v1", "channels"] or parts[3] != "webhook":
+        await _json(send, 404, {"error": "not_found"})
+        return
+    channel = parts[2]
+    if channel not in SUPPORTED_CHANNELS:
+        await _json(send, 404, {"error": "unknown_channel"})
+        return
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    try:
+        payload = json.loads(await _read_body(receive) or b"{}")
+        message = parse_channel_payload(channel, payload)
+    except (ValueError, TypeError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    tenant_id = headers.get("x-tenant-id") or str(payload.get("tenant_id") or "")
+    if not tenant_id:
+        await _json(send, 400, {"error": "missing_tenant"})
+        return
+    ctx = _context(message.principal_id, channel)
+    session_id = headers.get("x-session-id") or payload.get("session_id")
+    try:
+        result = await service.ask(
+            ctx,
+            tenant_id,
+            message.question,
+            session_id=str(session_id) if session_id else None,
+            channel=channel,
+        )
+    except RateLimited as exc:
+        await _rate_limited(send, exc)
+        return
+    except Exception:  # noqa: BLE001
+        await _json(send, 500, {"error": "internal_error"})
+        return
+    await _json(
+        send,
+        200,
+        {
+            "channel": channel,
+            "session_id": result.session_id,
+            "query_id": result.query_id,
+            "answer_id": result.answer_id,
+            "text": result.answer.text,
+            "refused": result.answer.refused,
+            "citations": [asdict(citation) for citation in result.answer.citations],
+        },
+    )
 
 
 async def _handle_interception_appeal(

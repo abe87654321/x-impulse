@@ -304,6 +304,24 @@ class ChatService:
             await conn.close()
         return tuple(str(row["raw_text"]) for row in reversed(rows))
 
+    async def enforce_rate_limit(
+        self,
+        ctx: DelegationContext,
+        tenant_id: str,
+        *,
+        channel: str,
+        session_id: str,
+        now: datetime | None = None,
+    ) -> None:
+        moment = now or self._clock()
+        decision = await self._limiter.check(
+            ctx, tenant_id=tenant_id, channel=channel, session_id=session_id, now=moment
+        )
+        if not decision.allowed:
+            raise RateLimited(decision)
+        if decision.delay_seconds:
+            await asyncio.sleep(decision.delay_seconds)
+
     async def ask(
         self,
         ctx: DelegationContext,

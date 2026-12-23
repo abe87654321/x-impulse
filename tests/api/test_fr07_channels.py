@@ -28,7 +28,9 @@ class _FakeChat:
             session_id="sess_1", query_id="qry_1", answer_id="ans_1", answer=answer
         )
 
-    async def ask_stream(self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()):
+    async def ask_stream(
+        self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()
+    ):
         del ctx, tenant_id, question, session_id, channel, history
         yield ChatStreamEvent(kind="done", session_id="s", query_id="q", answer_id="a")
 
@@ -47,8 +49,9 @@ class _FakeChat:
 class _FakeRetrieval:
     async def retrieve_with_trace(self, ctx, query, *, k=None):  # noqa: ANN001, ANN201
         del ctx, k
-        from kb.retrieval.models import ChunkRecord, RetrievedChunk
         from datetime import UTC, datetime
+
+        from kb.retrieval.models import ChunkRecord, RetrievedChunk
 
         record = ChunkRecord(
             chunk_id="chk_1", doc_id="doc_1", tenant_id="t1", content="内容",
