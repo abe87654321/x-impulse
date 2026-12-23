@@ -1,0 +1,58 @@
+"""FR-04-11 / FR-04-13：权威文档标记与检索参数在线调优的持久化服务。"""
+
+from __future__ import annotations
+
+import pytest
+
+from kb.governance.retrieval_settings import (
+    AUTHORITATIVE_DOCS_KEY,
+    RetrievalSettingsError,
+    RetrievalSettingsService,
+    apply_retrieval_overrides,
+)
+from kb.governance.settings_service import (
+    ROLE_EMPLOYEE,
+    ROLE_SYSTEM_ADMIN,
+    SettingsWriteDenied,
+)
+from kb.governance.settings_store import InMemorySettingsStore
+from kb.retrieval.models import RetrievalConfig
+
+
+def _base() -> RetrievalConfig:
+    return RetrievalConfig(audience_allowlist=frozenset({"internal_only"}))
+
+
+def test_apply_authoritative_doc_ids_override() -> None:
+    config = apply_retrieval_overrides(
+        _base(), {AUTHORITATIVE_DOCS_KEY: ["doc_b", "doc_a", "doc_a"]}
+    )
+
+    assert config.authoritative_doc_ids == frozenset({"doc_a", "doc_b"})
+
+
+def test_apply_overrides_rejects_unknown_key_and_bad_value() -> None:
+    with pytest.raises(RetrievalSettingsError):
+        apply_retrieval_overrides(_base(), {"retrieval.unknown": 1})
+    with pytest.raises(RetrievalSettingsError):
+        apply_retrieval_overrides(_base(), {AUTHORITATIVE_DOCS_KEY: "doc_a"})
+
+
+async def test_settings_service_role_gate_and_config_for() -> None:
+    store = InMemorySettingsStore()
+    service = RetrievalSettingsService(store)
+
+    with pytest.raises(SettingsWriteDenied):
+        await service.update(
+            [ROLE_EMPLOYEE], "t1", {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}, updated_by="u"
+        )
+
+    values = await service.update(
+        [ROLE_SYSTEM_ADMIN], "t1", {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}, updated_by="alice"
+    )
+    assert values == {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}
+    assert await service.overrides_for([ROLE_SYSTEM_ADMIN], "t1") == values
+
+    config = await service.config_for("t1", _base())
+    assert config.authoritative_doc_ids == frozenset({"doc_a"})
+    assert (await service.config_for("other", _base())).authoritative_doc_ids == frozenset()

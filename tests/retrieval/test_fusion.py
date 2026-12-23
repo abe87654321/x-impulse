@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from kb.retrieval.fusion import fuse
 from kb.retrieval.models import HybridRecall, RetrievalConfig, ScoredChunk
 from tests.retrieval.fakes import make_record
@@ -55,6 +57,27 @@ def test_equal_scores_place_unknown_timestamp_last():
     result = fuse(recall, _cfg())
 
     assert [s.record.chunk_id for s in result] == ["dated", "unknown"]
+
+
+def test_authoritative_document_gets_score_boost():
+    normal = make_record("normal", doc_id="doc_normal")
+    authoritative = make_record("auth", doc_id="doc_auth")
+    recall = HybridRecall(
+        bm25=(ScoredChunk(normal, 1.0), ScoredChunk(authoritative, 1.0)),
+        vector=(),
+    )
+    config = _cfg(authority_weight=0.2, authoritative_doc_ids=frozenset({"doc_auth"}))
+
+    result = fuse(recall, config)
+
+    assert [s.record.chunk_id for s in result] == ["auth", "normal"]
+    assert result[0].score == pytest.approx(0.85)
+    assert result[1].score == pytest.approx(0.65)
+
+
+def test_negative_authority_weight_is_rejected():
+    with pytest.raises(ValueError):
+        _cfg(authority_weight=-0.1)
 
 
 def test_rrf_merges_same_chunk_from_both_legs():
