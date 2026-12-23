@@ -42,7 +42,10 @@ async def test_retention_defaults_off_and_requires_admin_to_change() -> None:
         )
     with pytest.raises(PrivacySettingsError):
         await service.set_retain_raw_questions(
-            [ROLE_SYSTEM_ADMIN], "t1", enabled="yes", updated_by="admin"  # type: ignore[arg-type]
+            [ROLE_SYSTEM_ADMIN],
+            "t1",
+            enabled="yes",
+            updated_by="admin",  # type: ignore[arg-type]
         )
 
 
@@ -57,9 +60,7 @@ async def test_enabling_and_disabling_retention_writes_audit_events() -> None:
         is True
     )
     assert await service.retain_raw_questions("t1") is True
-    assert await service.snapshot_for([ROLE_SYSTEM_ADMIN], "t1") == {
-        "retain_raw_questions": True
-    }
+    assert await service.snapshot_for([ROLE_SYSTEM_ADMIN], "t1") == {"retain_raw_questions": True}
 
     await service.set_retain_raw_questions(
         [ROLE_SYSTEM_ADMIN], "t1", enabled=True, updated_by="admin"

@@ -43,9 +43,7 @@ async def test_privacy_api_requires_identity_and_tenant():
     app = create_admin_privacy_app(PrivacySettingsService(InMemorySettingsStore()))
     status, _ = await _call(app, "GET", "/admin/settings/privacy")
     assert status == 401
-    status, _ = await _call(
-        app, "GET", "/admin/settings/privacy", headers={"x-principal-id": "a"}
-    )
+    status, _ = await _call(app, "GET", "/admin/settings/privacy", headers={"x-principal-id": "a"})
     assert status == 400
 
 
@@ -59,9 +57,7 @@ async def test_privacy_api_toggles_retention_and_rejects_agent_and_non_admin():
     assert status == 200
     assert payload == {"retain_raw_questions": True}
 
-    status, payload = await _call(
-        app, "GET", "/admin/settings/privacy", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/settings/privacy", headers=_headers())
     assert status == 200
     assert payload == {"retain_raw_questions": True}
 
@@ -85,7 +81,5 @@ async def test_privacy_api_toggles_retention_and_rejects_agent_and_non_admin():
     assert payload["error"] == "agent_execution_forbidden"
 
     bad = json.dumps({"retain_raw_questions": "yes"}).encode()
-    status, _ = await _call(
-        app, "PUT", "/admin/settings/privacy", headers=_headers(), body=bad
-    )
+    status, _ = await _call(app, "PUT", "/admin/settings/privacy", headers=_headers(), body=bad)
     assert status == 400

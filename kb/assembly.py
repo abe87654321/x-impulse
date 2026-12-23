@@ -26,6 +26,7 @@ from kb.compliance.restriction import RestrictionService
 from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
+from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
 from kb.identity.repository import DEFAULT_TENANT
@@ -123,14 +124,17 @@ def build_chat_service_from_env(
 ) -> ChatService:
     env = os.environ if environ is None else environ
     resolved_dsn = dsn or dsn_from_env()
+    audit_store = build_audit_store_from_env(dsn, env)
+    settings_store = PostgresSettingsStore(resolved_dsn)
     return ChatService(
         answers,
-        audit=build_audit_store_from_env(dsn, env),
+        audit=audit_store,
         dsn=resolved_dsn,
         subject_indexer=build_subject_indexer_from_env(env),
         glossary=build_glossary_from_env(env),
-        retrieval_settings=RetrievalSettingsService(PostgresSettingsStore(resolved_dsn)),
+        retrieval_settings=RetrievalSettingsService(settings_store),
         retain_raw_questions=retain_raw_questions_from_env(env),
+        privacy_settings=PrivacySettingsService(settings_store, audit=audit_store),
     )
 
 

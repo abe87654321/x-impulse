@@ -452,9 +452,7 @@ def test_chat_retention_follows_managed_privacy_setting():
             await settings.set_retain_raw_questions(
                 [ROLE_SYSTEM_ADMIN], TENANT, enabled=True, updated_by="admin"
             )
-            await service.ask(
-                _ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_priv"
-            )
+            await service.ask(_ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_priv")
             await asyncio.sleep(0.01)
             await settings.set_retain_raw_questions(
                 [ROLE_SYSTEM_ADMIN], TENANT, enabled=False, updated_by="admin"

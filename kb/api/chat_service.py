@@ -35,6 +35,7 @@ from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
 
 if TYPE_CHECKING:
+    from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
 
 _SESSION_SQL = """
@@ -123,6 +124,7 @@ class ChatService:
         glossary: Glossary | None = None,
         retrieval_settings: RetrievalSettingsService | None = None,
         retain_raw_questions: bool = False,
+        privacy_settings: PrivacySettingsService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -136,6 +138,14 @@ class ChatService:
         self._glossary = glossary or Glossary(entries=())
         self._retrieval_settings = retrieval_settings
         self._retain_raw_questions = retain_raw_questions
+        self._privacy_settings = privacy_settings
+
+    async def _retain_enabled(self, tenant_id: str) -> bool:
+        if self._privacy_settings is not None:
+            return await self._privacy_settings.retain_raw_questions(
+                tenant_id, default=self._retain_raw_questions
+            )
+        return self._retain_raw_questions
 
     async def _resolve_glossary(self, ctx: DelegationContext, tenant_id: str) -> Glossary:
         if self._retrieval_settings is None:
@@ -149,8 +159,6 @@ class ChatService:
         self, ctx: DelegationContext, tenant_id: str, session: str
     ) -> tuple[str, ...]:
         """FR-05-10：仅在显式开启留存时从库中加载同会话最近 10 轮提问原文。"""
-        if not self._retain_raw_questions:
-            return ()
         principal_id = ctx.principal.id if ctx.principal else "anonymous"
         conn = await asyncpg.connect(self._dsn)
         try:
@@ -181,7 +189,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        if not history and self._retain_raw_questions:
+        retain = await self._retain_enabled(tenant_id)
+        if not history and retain:
             history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
@@ -196,8 +205,8 @@ class ChatService:
             channel,
             intent_class=understanding.intent,
             lang=understanding.lang,
-            raw_text=question if self._retain_raw_questions else None,
-            rewritten_text=expanded.expanded if self._retain_raw_questions else None,
+            raw_text=question if retain else None,
+            rewritten_text=expanded.expanded if retain else None,
         )
 
         started = time.monotonic()
@@ -211,7 +220,14 @@ class ChatService:
         await self._index_answer(tenant_id, answer_id, result.answer)
         self._record_usage(ctx, tenant_id, result.answer)
         await self._audit_events(
-            ctx, tenant_id, question, session, query_id, answer_id, result.answer
+            ctx,
+            tenant_id,
+            question,
+            session,
+            query_id,
+            answer_id,
+            result.answer,
+            raw_retained=retain,
         )
         return ChatResult(
             session_id=session, query_id=query_id, answer_id=answer_id, answer=result.answer
@@ -240,7 +256,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        if not history and self._retain_raw_questions:
+        retain = await self._retain_enabled(tenant_id)
+        if not history and retain:
             history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
@@ -255,8 +272,8 @@ class ChatService:
             channel,
             intent_class=understanding.intent,
             lang=understanding.lang,
-            raw_text=question if self._retain_raw_questions else None,
-            rewritten_text=expanded.expanded if self._retain_raw_questions else None,
+            raw_text=question if retain else None,
+            rewritten_text=expanded.expanded if retain else None,
         )
 
         prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
@@ -307,7 +324,16 @@ class ChatService:
         )
         await self._index_answer(tenant_id, answer_id, answer)
         self._record_usage(ctx, tenant_id, answer)
-        await self._audit_events(ctx, tenant_id, question, session, query_id, answer_id, answer)
+        await self._audit_events(
+            ctx,
+            tenant_id,
+            question,
+            session,
+            query_id,
+            answer_id,
+            answer,
+            raw_retained=retain,
+        )
         yield ChatStreamEvent(
             kind="done",
             session_id=session,
@@ -442,6 +468,8 @@ class ChatService:
         query_id: str,
         answer_id: str,
         answer: Answer,
+        *,
+        raw_retained: bool = False,
     ) -> None:
         if self._audit is None:
             return
@@ -461,7 +489,7 @@ class ChatService:
                     "query_id": query_id,
                     "text_hash": hashlib.sha256(question.encode("utf-8")).hexdigest(),
                     "text_length": len(question),
-                    "raw_retained": self._retain_raw_questions,
+                    "raw_retained": raw_retained,
                 },
             ),
             now=datetime.now(UTC),

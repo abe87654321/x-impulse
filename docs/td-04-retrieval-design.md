@@ -89,12 +89,17 @@ def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite
   body 可带可选 `history: string[]`（非法类型按 `invalid_request` 400）。`queries.raw_text` /
   `rewritten_text` 默认保持 NULL（FR-12-16），审计仍用原问题哈希。
 - **服务端会话记忆（FR-05-10 × FR-12-16）**：默认不落原文（`queries.raw_text` /
-  `rewritten_text` 为 NULL，历史由调用方 `history` 提供）。只有显式配置
-  `KB_RETAIN_RAW_QUESTIONS=true`（部署环境显式开启；非法值直接报错）时才：
+  `rewritten_text` 为 NULL，历史由调用方 `history` 提供）。显式开启后：
   ① `queries.raw_text` 记原问题、`rewritten_text` 记最终检索查询；
   ② `ChatService` 在请求未传 `history` 时从 `queries` 加载同租户/会话/主体的最近 10 轮
   `raw_text`（升序）作为改写上下文；③ 审计 query payload 记 `raw_retained` 标志（仍不记原文）。
-  **边界**：开启目前是部署级环境开关，尚无管理面开关与「开启动作」独立审计事件。
+- **留存开关管理面（FR-12-16）**：`kb/governance/privacy_settings.py::PrivacySettingsService`
+  + `kb/api/admin_privacy.py`：`GET/PUT /admin/settings/privacy`（body
+  `{"retain_raw_questions": bool}`，角色鉴权与 agent 禁止 PUT 同其他管理 API）。
+  设置键 `privacy.retain_raw_questions` 存于 `service_settings`；`ChatService(privacy_settings=...)`
+  每请求按租户读取，未设置时回退部署环境变量 `KB_RETAIN_RAW_QUESTIONS`（默认关，非法值报错）。
+  **开启/关闭动作本身**写入独立审计事件（`category=admin`，
+  `action=retain_raw_questions_enabled|disabled`，仅状态变化时记录）。
 
 ---
 
@@ -353,8 +358,8 @@ collection=None, config=None, environ=None)`
 - **FR-08-11 的生成参数可视化配置**未包含：当前配置页覆盖检索参数与术语表，不含生成模型参数。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
-- 会话历史默认由调用方随请求提供（不落库原文）；开启 `KB_RETAIN_RAW_QUESTIONS=true` 后
-  服务端落原文并自动加载最近 10 轮历史（开启是部署级显式配置，见 §1·6）。
+- 会话历史默认由调用方随请求提供（不落库原文）；显式开启留存（管理面开关或环境变量
+  `KB_RETAIN_RAW_QUESTIONS=true`）后服务端落原文并自动加载最近 10 轮历史（见 §1·6）。
 - 诊断面板是无外部依赖的单页 HTML（`/v1/retrieval/diagnostics/ui`），回放走同一诊断接口；
   身份为输入框手填请求头（与 `/admin/settings/retrieval/ui` 同一边界），无独立前端工程。
 
