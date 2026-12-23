@@ -183,11 +183,19 @@ $("run").onclick = async () => {
   const cols = ["key", "questions", "active_users", "resolved_rate", "refused",
     "downvotes", "upvotes", "expert_consultations", "avg_latency_ms"];
   const head = document.createElement("tr");
-  for (const c of cols) { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); }
+  for (const c of cols) {
+    const th = document.createElement("th");
+    th.textContent = c;
+    head.appendChild(th);
+  }
   table.appendChild(head);
   for (const row of data.rows || []) {
     const tr = document.createElement("tr");
-    for (const c of cols) { const td = document.createElement("td"); td.textContent = row[c]; tr.appendChild(td); }
+    for (const c of cols) {
+      const td = document.createElement("td");
+      td.textContent = row[c];
+      tr.appendChild(td);
+    }
     table.appendChild(tr);
   }
 };

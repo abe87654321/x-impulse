@@ -74,7 +74,9 @@ async def test_admin_monitor_endpoint():
     assert payload["queues"]["running_syncs"] == 1
     assert payload["window_minutes"] == 15
 
-    status, _ = await _call(app, "GET", "/admin/monitor", headers=_headers(), query=b"window_minutes=x")
+    status, _ = await _call(
+        app, "GET", "/admin/monitor", headers=_headers(), query=b"window_minutes=x"
+    )
     assert status == 400
     status, _ = await _call(app, "GET", "/admin/monitor")
     assert status == 401

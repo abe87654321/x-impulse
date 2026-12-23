@@ -9,8 +9,8 @@ import pytest
 
 from kb.database import Database
 from kb.governance.knowledge_gaps import (
-    PostgresKnowledgeGapRepository,
     KnowledgeGapService,
+    PostgresKnowledgeGapRepository,
 )
 
 pytestmark = pytest.mark.integration

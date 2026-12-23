@@ -231,10 +231,10 @@ class PostgresUsageAnalyticsRepository:
         group_expr = (
             "'all'" if query.group_by is None else _GROUP_EXPRESSIONS[query.group_by]
         )
-        rows_sql = (
-            _BASE_CTE
-            + f"SELECT {group_expr} AS key, {_METRIC_COLUMNS} FROM filtered GROUP BY 1 ORDER BY 1"
-        )  # noqa: S608 - group_expr 来自静态映射，无外部输入
+        rows_sql = _BASE_CTE + (  # noqa: S608 - group_expr 来自静态映射，无外部输入
+            f"SELECT {group_expr} AS key, {_METRIC_COLUMNS} "  # noqa: S608
+            "FROM filtered GROUP BY 1 ORDER BY 1"
+        )
         params = (
             query.tenant_id,
             query.start,

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
-from typing import Protocol, TypeVar, cast
+from typing import Protocol, cast
 
 from kb.indexing.models import ReindexOutcome
 from kb.indexing.pipeline import IndexingPipeline
@@ -59,13 +59,10 @@ async def _find_ref(connector: Connector, external_id: str) -> DocumentRef | Non
     return None
 
 
-_T = TypeVar("_T")
-
-
-async def _resolve(value: _T | Awaitable[_T]) -> _T:
+async def _resolve[T](value: T | Awaitable[T]) -> T:
     if inspect.isawaitable(value):
-        return await cast(Awaitable[_T], value)
-    return cast(_T, value)
+        return await cast(Awaitable[T], value)
+    return cast(T, value)
 
 
 __all__ = [
