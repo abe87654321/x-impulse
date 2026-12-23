@@ -8,8 +8,8 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `453 passed, 2 skipped`（无需数据库） |
-| 集成测试 | `51 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
+| 单元测试 | `459 passed, 2 skipped`（无需数据库） |
+| 集成测试 | `52 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
 | 数据库 | 32 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`） |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
 | 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计 |
@@ -27,10 +27,11 @@
 | 检索链路 | FR-04-01 ~ FR-04-14a、FR-04-16、FR-04-17 | 见下表 |
 | 生成与引用 | FR-05 | 流式生成、逐句引用绑定（P0 校验）、无依据拒答；抽取式 / OpenAI 兼容生成器 |
 | 合规删除链路 | FR-12-04 | 文档级贯穿式删除（十处）、主体删除 T-1/T-2、抑制清单、删除证明、加密擦除、KMS/Vault、S3 原文存储（含版本/Object Lock 硬化）、备份轮转与设置、保留期清除 CLI |
+| 可观测性 | FR-15-03/05 | Prometheus 指标（提问/拒答率/引用覆盖率/耗时/缓存/点踩/抑制清单/删除积压/安全告警）；可配置告警阈值（`/admin/observability/alerts`）；`/metrics` 暴露 |
 | 评测与质量运营 | FR-10 | 评测集管理（强制 PII 脱敏）、自动评测（命中/引用正确/幻觉/拒答率）、回归对比、分场景报表、坏例归因、点踩反馈转评测集、评测集版本；迁移 `0005_eval_runs.sql` |
 | 审计与隐私 | FR-09 / FR-12-16 | 审计哈希链、PII 字段加密、提问原文默认不留存；管理面留存开关 + 开启/关闭独立审计 |
 | 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警） |
-| API 层 | — | `/health`、`/v1/ask`、`/v1/ask/stream`、`/v1/retrieval/diagnostics`（+ 单页 UI） |
+| API 层 | — | `/health`、`/metrics`（Prometheus）、`/v1/ask`、`/v1/ask/stream`、`/v1/feedback`、`/v1/retrieval/diagnostics`（+ 单页 UI） |
 | 管理面 API / UI | FR-08-01~12 | 统一管理面 ASGI 入口；知识源 CRUD；文档浏览/chunk 查看/一键屏蔽/单篇重跑；检索参数在线调优 + 灰度发布 + 单页配置页；术语表管理；敏感词管理；反馈处理闭环；精选问答管理（已接入问答主链路）；用量分析看板；系统监控；知识盲区报告；冲突检测报告 |
 
 ### 检索链路（FR-04）明细
@@ -85,6 +86,7 @@
 - FR-08-06 精选问答接入 `ChatService.ask/ask_stream` 主链路（命中跳过检索生成）
 - 统一管理面导航页 `/admin` 与 `/admin/ui`
 - FR-10 评测与质量运营（评测集管理/自动评测/回归对比/分场景/坏例归因/反馈转评测集/版本）
+- FR-15-03/05 可观测性：Prometheus `/metrics` + 阈值可配安全告警
 
 ## 四、卡点与已知问题
 
@@ -109,5 +111,5 @@
 ## 五、下一步候选（按建议顺序）
 
 1. Q-16 评测集到位后：标定融合权重、测双深度基线、决定是否启用重排
-2. FR-14 / FR-15 其余可观测与合规项按 PRD 优先级确认后再开
+2. FR-14 生成式 AI 合规项与 FR-15 其余项按 PRD 优先级确认后再开
 3. 其余 Phase 2/3 预留项按 PRD 优先级确认后再开

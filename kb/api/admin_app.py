@@ -19,6 +19,7 @@ from kb.api.admin_eval import create_admin_eval_app
 from kb.api.admin_feedback import create_admin_feedback_app
 from kb.api.admin_gaps import create_admin_gaps_app
 from kb.api.admin_monitor import create_admin_monitor_app
+from kb.api.admin_observability import create_admin_observability_app
 from kb.api.admin_privacy import create_admin_privacy_app
 from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_settings import create_admin_settings_app
@@ -30,6 +31,7 @@ from kb.governance.curated_qa import CuratedQaService
 from kb.governance.evaluation_ops import EvaluationService
 from kb.governance.feedback import FeedbackService
 from kb.governance.knowledge_gaps import KnowledgeGapService
+from kb.governance.observability import ObservabilityService
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
@@ -75,6 +77,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("gaps", _is_prefix("/admin/knowledge-gaps")),
     ("conflicts", _is_prefix("/admin/conflicts")),
     ("evaluation", _is_prefix("/admin/eval")),
+    ("observability", _is_prefix("/admin/observability")),
 )
 
 
@@ -116,6 +119,7 @@ def create_admin_app(
     gaps: KnowledgeGapService | None = None,
     conflicts: ConflictDetectionService | None = None,
     evaluation: EvaluationService | None = None,
+    observability: ObservabilityService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -145,6 +149,8 @@ def create_admin_app(
         apps["conflicts"] = create_admin_conflicts_app(conflicts)
     if evaluation is not None:
         apps["evaluation"] = create_admin_eval_app(evaluation)
+    if observability is not None:
+        apps["observability"] = create_admin_observability_app(observability)
     return compose_admin_apps(apps)
 
 

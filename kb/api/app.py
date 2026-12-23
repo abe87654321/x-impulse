@@ -13,9 +13,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs
 
 from kb.api.chat_service import ChatService, ChatStreamEvent
 from kb.governance.feedback import FeedbackError, FeedbackService
+from kb.governance.observability import ObservabilityError, ObservabilityService
 from kb.governance.rate_limit import RateLimited
 from kb.identity.permissions import FULL_SCOPE, DelegationContext, Principal
 from kb.retrieval.diagnostics import RetrievalTraced, diagnose_retrieval
@@ -30,6 +32,7 @@ def create_app(
     *,
     retrieval: RetrievalTraced | None = None,
     feedback: FeedbackService | None = None,
+    observability: ObservabilityService | None = None,
 ) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -39,6 +42,10 @@ def create_app(
 
         if method == "GET" and path == "/health":
             await _json(send, 200, {"status": "ok"})
+            return
+
+        if method == "GET" and path == "/metrics":
+            await _handle_metrics(observability, scope, send)
             return
 
         if method == "GET" and path == "/v1/retrieval/diagnostics/ui":
@@ -64,6 +71,35 @@ def create_app(
         await _json(send, 404, {"error": "not_found"})
 
     return app
+
+
+async def _handle_metrics(
+    observability: ObservabilityService | None,
+    scope: dict[str, Any],
+    send: Send,
+) -> None:
+    if observability is None:
+        await _json(send, 503, {"error": "metrics_unavailable"})
+        return
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    tenant_id = query.get("tenant_id", ["default"])[0] or "default"
+    raw_window = query.get("window_minutes", ["60"])[0]
+    try:
+        window_minutes = int(raw_window)
+        text = await observability.prometheus(tenant_id, window_minutes=window_minutes)
+    except (ObservabilityError, ValueError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [
+                (b"content-type", b"text/plain; version=0.0.4; charset=utf-8")
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": text.encode("utf-8")})
 
 
 async def _handle_ask(

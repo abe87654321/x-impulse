@@ -43,6 +43,10 @@ from kb.governance.knowledge_gaps import (
     KnowledgeGapService,
     PostgresKnowledgeGapRepository,
 )
+from kb.governance.observability import (
+    ObservabilityService,
+    PostgresObservabilityRepository,
+)
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
@@ -210,6 +214,9 @@ def build_admin_app_from_env(
         evaluation=EvaluationService(
             PostgresEvaluationRepository(resolved_dsn), runner=eval_runner
         ),
+        observability=ObservabilityService(
+            PostgresObservabilityRepository(resolved_dsn), settings=settings_store
+        ),
     )
 
 
@@ -233,10 +240,16 @@ def build_app_from_env(
     retrieval: HybridRetrievalService | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> ASGIApp:
+    env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
     return create_app(
-        build_chat_service_from_env(answers, dsn=dsn, environ=environ),
+        build_chat_service_from_env(answers, dsn=resolved_dsn, environ=env),
         retrieval=retrieval,
-        feedback=build_feedback_service_from_env(dsn=dsn, environ=environ),
+        feedback=build_feedback_service_from_env(dsn=resolved_dsn, environ=env),
+        observability=ObservabilityService(
+            PostgresObservabilityRepository(resolved_dsn),
+            settings=PostgresSettingsStore(resolved_dsn),
+        ),
     )
 
 
