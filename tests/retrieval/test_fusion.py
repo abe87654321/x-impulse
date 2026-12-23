@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from kb.retrieval.fusion import fuse
 from kb.retrieval.models import HybridRecall, RetrievalConfig, ScoredChunk
 from tests.retrieval.fakes import make_record
@@ -27,6 +29,32 @@ def test_weights_are_configurable():
         _cfg(bm25_weight=0.0, vector_weight=1.0),
     )
     assert [s.record.chunk_id for s in result] == ["b", "a"]
+
+
+def test_equal_scores_prefer_newer_source_updated_at():
+    older = make_record("old", source_updated_at=datetime(2026, 1, 1, tzinfo=UTC))
+    newer = make_record("new", source_updated_at=datetime(2026, 6, 1, tzinfo=UTC))
+    recall = HybridRecall(
+        bm25=(ScoredChunk(older, 1.0), ScoredChunk(newer, 1.0)),
+        vector=(),
+    )
+
+    result = fuse(recall, _cfg())
+
+    assert [s.record.chunk_id for s in result] == ["new", "old"]
+
+
+def test_equal_scores_place_unknown_timestamp_last():
+    unknown = make_record("unknown", source_updated_at=None)
+    dated = make_record("dated", source_updated_at=datetime(2025, 1, 1, tzinfo=UTC))
+    recall = HybridRecall(
+        bm25=(ScoredChunk(unknown, 1.0), ScoredChunk(dated, 1.0)),
+        vector=(),
+    )
+
+    result = fuse(recall, _cfg())
+
+    assert [s.record.chunk_id for s in result] == ["dated", "unknown"]
 
 
 def test_rrf_merges_same_chunk_from_both_legs():
