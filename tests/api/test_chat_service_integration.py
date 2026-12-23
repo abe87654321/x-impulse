@@ -433,6 +433,52 @@ def test_chat_does_not_load_history_when_retention_disabled():
         _cleanup()
 
 
+def test_chat_retention_follows_managed_privacy_setting():
+    from kb.governance.privacy_settings import PrivacySettingsService
+    from kb.governance.settings_service import ROLE_SYSTEM_ADMIN
+    from kb.governance.settings_store import InMemorySettingsStore
+
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        settings = PrivacySettingsService(InMemorySettingsStore())
+        answers = _RecordingAnswers()
+        service = ChatService(answers, privacy_settings=settings)
+
+        async def run_turns():
+            await settings.set_retain_raw_questions(
+                [ROLE_SYSTEM_ADMIN], TENANT, enabled=True, updated_by="admin"
+            )
+            await service.ask(
+                _ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_priv"
+            )
+            await asyncio.sleep(0.01)
+            await settings.set_retain_raw_questions(
+                [ROLE_SYSTEM_ADMIN], TENANT, enabled=False, updated_by="admin"
+            )
+            await service.ask(_ctx(), TENANT, "那国际差旅呢", session_id="sess_priv")
+
+        asyncio.run(run_turns())
+
+        assert answers.questions == [
+            "我们的报销标准是什么？",
+            "那国际差旅呢",
+        ]
+        rows = Database().fetch(
+            "SELECT raw_text FROM queries WHERE tenant_id = $1 AND session_id = $2 "
+            "ORDER BY created_at",
+            TENANT,
+            "sess_priv",
+        )
+        assert rows[0]["raw_text"] == "我们的报销标准是什么？"
+        assert rows[1]["raw_text"] is None
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(
