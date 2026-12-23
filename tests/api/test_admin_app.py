@@ -66,6 +66,7 @@ async def test_compose_admin_apps_routes_by_path_with_takedown_precedence():
             "monitor": _marker("monitor"),
             "gaps": _marker("gaps"),
             "conflicts": _marker("conflicts"),
+            "evaluation": _marker("evaluation"),
         }
     )
     cases = [
@@ -82,6 +83,7 @@ async def test_compose_admin_apps_routes_by_path_with_takedown_precedence():
         ("/admin/monitor", "monitor"),
         ("/admin/knowledge-gaps", "gaps"),
         ("/admin/conflicts", "conflicts"),
+        ("/admin/eval/sets", "evaluation"),
     ]
     for path, expected in cases:
         status, payload = await _call(app, "GET", path)

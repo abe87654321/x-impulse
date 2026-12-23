@@ -33,6 +33,11 @@ from kb.governance.conflict_detection import (
 )
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService, PostgresCuratedQaRepository
+from kb.governance.evaluation_ops import (
+    EvaluationRunner,
+    EvaluationService,
+    PostgresEvaluationRepository,
+)
 from kb.governance.feedback import FeedbackService, PostgresFeedbackRepository
 from kb.governance.knowledge_gaps import (
     KnowledgeGapService,
@@ -171,6 +176,7 @@ def build_admin_app_from_env(
     dsn: str | None = None,
     environ: Mapping[str, str] | None = None,
     document_rerunner: SingleDocumentRerunner | None = None,
+    eval_runner: EvaluationRunner | None = None,
 ) -> ASGIApp:
     """装配统一管理面应用（所有管理子模块挂到同一 ASGI 路由）。"""
     env = os.environ if environ is None else environ
@@ -201,6 +207,9 @@ def build_admin_app_from_env(
         monitor=SystemMonitorService(PostgresSystemMonitorRepository(resolved_dsn)),
         gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
         conflicts=ConflictDetectionService(PostgresConflictRepository(resolved_dsn)),
+        evaluation=EvaluationService(
+            PostgresEvaluationRepository(resolved_dsn), runner=eval_runner
+        ),
     )
 
 
