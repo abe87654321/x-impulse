@@ -2,45 +2,42 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T13:35:38+00:00 |
-| HEAD | `ca074afef6b0`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T13:43:13+00:00 |
+| HEAD | `c3664fcf28f9`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`485 passed, 2 skipped, 61 deselected`（1.48s，无需数据库） |
-| 集成测试 | 实跑：`61 passed, 487 deselected`（36.10s，`make up` 后；已应用迁移 0004~0008） |
+| 单元测试 | 实跑：`495 passed, 2 skipped, 63 deselected`（1.16s，无需数据库） |
+| 集成测试 | 实跑：`63 passed, 497 deselected`（36.85s，`make up` 后；已应用迁移 0004~0009） |
 
 ## 1. 手头这一步
 
-- **FR-15-06 运营视角看板**（`ca074af`）：
-  - `kb/governance/operations_dashboard.py`：空答率、低置信占比、点踩率、
-    检索失败 Top-N、复用 FR-08-08 盲区报告；`OperationsDashboardService` /
-    `PostgresOperationsDashboardRepository`。
-  - `kb/api/admin_operations.py`：`GET /admin/operations/dashboard`。
-- **FR-15-07 SLO 定义与错误预算燃尽**：
-  - `kb/governance/slo.py`：`SloTargets`（availability/latency_p95/citation_coverage/window_days）
-    存 `observability.slo_targets`；`SloService.report` 输出三项目标实际值、合规性、
-    燃尽率、剩余错误预算与 alerts；`update_targets` 角色鉴权。
-  - `kb/api/admin_slo.py`：`GET /admin/observability/slo`、
-    `PUT /admin/observability/slo/targets`（agent 写 403）。
-- **FR-15-08 向量库健康**：
-  - `kb/governance/vector_health.py`：`QdrantVectorHealthProbe`（collection 状态/points/
-    indexed/optimizer/segments/replicas 观测，不可达显式 false，不编造 memory），
-    `MemoryVectorHealthProbe`，`VectorHealthService`。
-  - `kb/api/admin_vector_health.py`：`GET /admin/observability/vector-health?collection=`。
-- `admin_app.py` 新增路由 `/admin/operations`、`/admin/observability/slo`、
-  `/admin/observability/vector-health`（slo/vector-health 在通用 observability 前匹配）；
-  `build_admin_app_from_env` 已注入三者（vector probe 按 `KB_VECTOR_STORE` 选择）。
-- 证据文档 `docs/tdd-fr15-ops-slo-vector.md`；`docs/progress.md` 更新为 485 单测 / 61 集成；
-  FR-15 全部 01~08 已覆盖（P0/P1）。
+- **FR-10-04 线上抽检**（`318019a`）：
+  - 迁移 `0009_online_review.sql` 新增 `online_review_samples`（表数 35；Makefile/CI/progress 同步）。
+  - `kb/governance/online_review.py`：可配抽检比例 `evaluation.online_sample_rate`，
+    answer_id 哈希确定性抽样、待评审/已评审状态、1~5 分评分与备注、重复评审拒绝、审计；
+    管理面 `/admin/review/*`；`ChatService._persist_answer` 持久化后触发抽样（异常不影响答案）。
+- **FR-15-02 检索内部细粒度 span**（`32ceeb1`）：
+  - `kb/governance/tracing.py` 增加 contextvar `set_current_trace/reset_current_trace/add_current_span`。
+  - `Retriever` 增加 `cache_lookup` / `bm25_vector_recall` / `fusion` / `permission_revalidate` /
+    `rerank` span；`AnswerService` 增加 `retrieval` / `generation` / `citation_binding` span；
+    `ChatService` 在检索生成调用期间绑定当前 trace context。测试 `tests/retrieval/test_retrieval_tracing.py`。
+- **FR-07 用户端与接入渠道（部分）**（`c3664fc`）：
+  - `kb/api/portal_ui.py`：`/`、`/portal` 响应式单页 UI（中英切换、历史、收藏、Markdown 导出、提问）；
+  - `kb/api/channels.py` + app 路由：`POST /v1/channels/{wecom|dingtalk|slack}/webhook`
+    payload 解析并复用 `ChatService.ask`；
+  - `POST /v1/retrieval` 开放检索 API（需 `x-principal-id`，走 `ChatService.enforce_rate_limit`）；
+  - `kb/api/answer_access.py` + `GET /v1/answers/{answer_id}`：答案/引用查询与分享权限（提问人或管理员角色）；
+  - TDD 证据 `docs/tdd-fr07-channels.md`；`docs/progress.md` 更新为 495 单测 / 63 集成。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| 运营看板重复实现盲区报告 SQL | 复用 `KnowledgeGapService` 保持口径一致 |
-| SLO 单独建时序表存历史燃尽 | 当前直接从既有 answers 聚合即可，避免额外表/迁移；需要历史时再引入 TSDB |
-| 向量库健康在字段缺失时填 0 | 会把“未暴露”伪装成“占用为 0”；统一显式返回 null 并在 detail 说明 |
+| 抽检用 `random.random()` | 同 answer 重复调用结果不稳定、难复现；改为 `sha256(tenant+answer_id)` 确定性分桶且唯一索引防重复 |
+| 细粒度 span 直接传参穿过 retriever | 会污染核心检索接口签名；改为 contextvar 传递当前请求 trace，未设置 trace 时零副作用 |
+| 门户历史/收藏新建服务端表 | 当前用户端无登录体系（网关注入身份），历史/收藏用浏览器 localStorage；分享权限由服务端 `/v1/answers/{id}` 校验 |
+| IM webhook 直接假装已接入平台 API | 无真实平台凭据/回调；先提供 payload 解析与应用内应答入口，未伪造外部发送 |
 
-（更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-40 的结论在 `.kb/decisions.md`。）
+（更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-41 的结论在 `.kb/decisions.md`。）
 
 ## 3. 卡住的决策
 
@@ -59,12 +56,13 @@ git push origin master
 .venv/bin/pytest -m integration -q
 ```
 
-- FR-15 01~08 已全部实现；FR-14 仅剩 FR-14-10（P2，需求未给具体策略，按用户要求暂不做）。
-- 其余可选：FR-15-02 检索内部召回/重排细粒度 span 埋点；PRD 其他模块缺口/Phase 2/3 项需确认优先级；
-  Q-16 评测集到位后标定融合权重/Top-K/重排。
+- FR-07 剩余可选增强：真实企业微信/钉钉/Slack 主动回推 API + 凭据；坐席侧边栏嵌入组件；
+  服务端历史/收藏持久化（当前 localStorage）；更多导出格式（PDF）。
+- FR-14-10（P2）按用户要求暂不做。
+- 其余：PRD Phase 2/3 项与 Q-16 阻塞项。
 
 ## 5. 本次会话未解决的疑问
 
-- FR-15-08 的 Qdrant 集群信息依赖 `/collections/{name}/cluster` 接口；不同版本字段可能有差异。
-- 运营看板/SLO 尚未补 Postgres 仓库集成测试（SQL 已与现有表结构对齐，单元/API 已覆盖）。
-- 生产环境需应用迁移 `0004`～`0008`。
+- IM 渠道未实现签名校验/主动回推平台 API（当前为入站 webhook 解析与应用内应答）。
+- 门户 Web UI 为单页静态 HTML，无独立前端工程与自动化浏览器 E2E。
+- 生产环境需应用迁移 `0004`~`0009`。
