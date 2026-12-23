@@ -105,7 +105,17 @@ def test_source_registry_crud_and_validation():
                     source_id="src_bad2",
                     source_type="upload",
                     display_name="bad",
-                    sync_policy="scheduled",
+                    sync_policy="hourly",
+                )
+            )
+        with pytest.raises(SourceAdminError):
+            asyncio.run(
+                registry.create(
+                    TENANT,
+                    source_id="src_bad3",
+                    source_type="upload",
+                    display_name="bad",
+                    sync_interval_sec=0,
                 )
             )
         with pytest.raises(SourceNotFoundError):

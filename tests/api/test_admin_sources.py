@@ -35,24 +35,16 @@ class _FakeRegistry:
         return record
 
     async def list(self, tenant_id):  # noqa: ANN001, ANN201
-        from kb.ingestion.source_registry import SourceRecord
-
-        return [
-            _record(item)
-            for item in self.items.values()
-            if item["tenant_id"] == tenant_id
-        ]
+        return [_record(item) for item in self.items.values() if item["tenant_id"] == tenant_id]
 
     async def get(self, tenant_id, source_id):  # noqa: ANN001, ANN201
-        from kb.ingestion.source_registry import SourceRecord
-
         item = self.items.get(source_id)
         if item is None or item["tenant_id"] != tenant_id:
             return None
         return _record(item)
 
     async def update(self, tenant_id, source_id, **kwargs):  # noqa: ANN001, ANN201
-        from kb.ingestion.source_registry import SourceNotFoundError, SourceRecord
+        from kb.ingestion.source_registry import SourceNotFoundError
 
         if source_id not in self.items:
             raise SourceNotFoundError(source_id)
@@ -138,15 +130,11 @@ async def test_admin_sources_crud_flow():
     assert status == 201
     assert payload["source"]["source_id"] == "src_1"
 
-    status, payload = await _call(
-        app, "GET", "/admin/sources", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/sources", headers=_headers())
     assert status == 200
     assert [item["source_id"] for item in payload["sources"]] == ["src_1"]
 
-    status, payload = await _call(
-        app, "GET", "/admin/sources/src_1", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/sources/src_1", headers=_headers())
     assert status == 200
     assert payload["source"]["display_name"] == "Wiki"
 
@@ -161,9 +149,7 @@ async def test_admin_sources_crud_flow():
     assert payload["source"]["display_name"] == "Wiki 2"
     assert payload["source"]["status"] == "paused"
 
-    status, payload = await _call(
-        app, "DELETE", "/admin/sources/src_1", headers=_headers()
-    )
+    status, payload = await _call(app, "DELETE", "/admin/sources/src_1", headers=_headers())
     assert status == 200
     status, _ = await _call(app, "GET", "/admin/sources/src_1", headers=_headers())
     assert status == 404
@@ -171,15 +157,11 @@ async def test_admin_sources_crud_flow():
 
 async def test_admin_sources_auth_and_agent_restrictions():
     app = create_admin_sources_app(_FakeRegistry())
-    body = json.dumps(
-        {"source_id": "s", "source_type": "upload", "display_name": "d"}
-    ).encode()
+    body = json.dumps({"source_id": "s", "source_type": "upload", "display_name": "d"}).encode()
 
     status, _ = await _call(app, "GET", "/admin/sources")
     assert status == 401
-    status, _ = await _call(
-        app, "GET", "/admin/sources", headers={"x-principal-id": "a"}
-    )
+    status, _ = await _call(app, "GET", "/admin/sources", headers={"x-principal-id": "a"})
     assert status == 400
     status, _ = await _call(
         app,
