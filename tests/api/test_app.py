@@ -52,6 +52,81 @@ class _FakeService:
         )
 
 
+class _FakeRetrieval:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, int | None]] = []
+
+    async def retrieve_with_trace(self, ctx, query, *, k=None):  # noqa: ANN001, ANN201
+        from kb.retrieval.diagnostics import RetrievalTrace
+
+        self.calls.append((ctx.principal.id if ctx.principal else "", query, k))
+        trace = RetrievalTrace(
+            query=query,
+            cache_hit=False,
+            fusion="weighted",
+            bm25_weight=0.65,
+            vector_weight=0.35,
+            bm25=(),
+            vector=(),
+            fused=(),
+            revalidation_rejected=0,
+            rerank_enabled=False,
+            rerank_before=(),
+            rerank_after=(),
+            results=(),
+        )
+        return [], trace
+
+
+async def test_retrieval_diagnostics_returns_trace():
+    retrieval = _FakeRetrieval()
+    status, payload = await _call(
+        create_app(_FakeService(), retrieval=retrieval),
+        "POST",
+        "/v1/retrieval/diagnostics",
+        headers={"x-principal-id": "alice"},
+        body=json.dumps(
+            {
+                "tenant_id": "t1",
+                "question": "那国际差旅呢",
+                "history": ["我们的报销标准是什么？"],
+            }
+        ).encode(),
+    )
+
+    assert status == 200
+    assert payload["query"]["rewritten"] == "国际差旅的报销标准是什么"
+    assert payload["retrieval"]["query"] == "国际差旅的报销标准是什么"
+    assert retrieval.calls == [("alice", "国际差旅的报销标准是什么", None)]
+
+
+async def test_retrieval_diagnostics_requires_principal_and_wiring():
+    body = json.dumps({"tenant_id": "t1", "question": "q"}).encode()
+    status, payload = await _call(
+        create_app(_FakeService(), retrieval=_FakeRetrieval()),
+        "POST",
+        "/v1/retrieval/diagnostics",
+        body=body,
+    )
+    assert status == 401
+    assert payload["error"] == "missing_principal"
+
+    status, payload = await _call(
+        create_app(_FakeService()), "POST", "/v1/retrieval/diagnostics", body=body
+    )
+    assert status == 401
+
+    status, payload = await _call(
+        create_app(_FakeService()),
+        "POST",
+        "/v1/retrieval/diagnostics",
+        headers={"x-principal-id": "alice"},
+        body=body,
+    )
+    assert status == 503
+    assert payload["error"] == "diagnostics_unavailable"
+
+
 async def _call_raw(app, method, path, *, headers=None, body=b""):
     sent: list[dict] = []
     scope = {

@@ -183,6 +183,54 @@ def test_assembled_service_uses_shared_postgres_query_cache():
         _cleanup()
 
 
+def test_assembled_service_returns_diagnostic_trace():
+    from kb.indexing.vector_index import VectorIndexer
+
+    db = Database()
+    _cleanup()
+    _seed_source()
+    db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
+    try:
+        allowed = FakeDoc(DOC_OK, "量子咖啡机的报销标准与流程。")
+        embedder = HashingEmbedder(dimension=32)
+        vectors = InMemoryVectorStore()
+        pipeline = IndexingPipeline(
+            FakeConnector([allowed]),
+            _pg_store(),
+            tenant_id=TENANT,
+            source_id=SOURCE,
+            chunking=ChunkingConfig(
+                target_tokens=20, max_tokens=40, min_tokens=5, overlap_ratio=0.0
+            ),
+            vector_indexer=VectorIndexer(
+                embedder, vectors, collection=COLLECTION, vector_store_name="memory"
+            ),
+        )
+        asyncio.run(pipeline.run())
+
+        service = build_hybrid_retrieval_service_from_env(
+            tenant_id=TENANT,
+            collection=COLLECTION,
+            config=RetrievalConfig(
+                audience_allowlist=frozenset({"internal_only", "customer_safe"})
+            ),
+            environ={"KB_EMBEDDER": "hashing", "KB_QUERY_CACHE": "postgres"},
+        )
+        results, trace = asyncio.run(service.retrieve_with_trace(_ctx(), QUERY, k=10))
+
+        assert results
+        assert trace.cache_hit is False
+        assert trace.bm25 and trace.bm25[0].chunk_id == results[0].record.chunk_id
+        assert trace.fused
+        assert trace.rerank_enabled is False
+        assert [hit.chunk_id for hit in trace.results] == [
+            item.record.chunk_id for item in results
+        ]
+    finally:
+        db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
+        _cleanup()
+
+
 def _pg_store():
     from kb.indexing.store import PostgresDocumentStore
 
