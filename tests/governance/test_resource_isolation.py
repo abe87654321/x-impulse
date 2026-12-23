@@ -9,6 +9,7 @@ import pytest
 from kb.governance.resource_isolation import (
     IndexAdmissionDecision,
     IndexingDeferredError,
+    IndexingLease,
     ResourceIsolationError,
     ResourceIsolationService,
 )
@@ -81,9 +82,11 @@ async def test_wrapping_window_and_pipeline_gate():
     assert (await service.admit("t1", "src_1")).allowed is True
 
     class _DenyGate:
-        async def admit(self, tenant_id, source_id, *, now=None):  # noqa: ANN001, ANN201
+        async def acquire(self, tenant_id, source_id, *, now=None):  # noqa: ANN001, ANN201
             del tenant_id, source_id, now
-            return IndexAdmissionDecision(False, "outside_index_window")
+            return IndexingLease(
+                IndexAdmissionDecision(False, "outside_index_window")
+            )
 
     store = InMemoryStore()
     pipeline = IndexingPipeline(

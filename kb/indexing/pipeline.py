@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from kb.audit.writer import AuditEvent, AuditStore
-from kb.governance.resource_isolation import IndexingDeferredError, IndexingGate
+from kb.governance.resource_isolation import IndexingDeferredError, IndexingGate, IndexingLease
 from kb.indexing.ids import chunk_id as make_chunk_id
 from kb.indexing.ids import document_id as make_document_id
 from kb.indexing.models import (
@@ -99,19 +99,22 @@ class IndexingPipeline:
         self._audit = audit
         self._index_gate = index_gate
 
-    async def _ensure_admitted(self) -> None:
+    async def _acquire_lease(self) -> IndexingLease | None:
         if self._index_gate is None:
-            return
-        decision = await self._index_gate.admit(self._tenant_id, self._source_id)
+            return None
+        lease = await self._index_gate.acquire(self._tenant_id, self._source_id)
+        decision = lease.decision
         if not decision.allowed:
+            await lease.release()
             retry = (
                 "" if decision.next_window_start is None
                 else f"，建议重试时间 {decision.next_window_start.isoformat()}"
             )
             raise IndexingDeferredError(
-                f"索引任务不在允许的批处理窗口内（{decision.reason}）{retry}",
+                f"索引任务暂不被允许（{decision.reason}）{retry}",
                 retry_at=decision.next_window_start,
             )
+        return lease
 
     async def _record_suppression(self, scope_type: str, target_id: str) -> None:
         if self._audit is None:
@@ -137,32 +140,36 @@ class IndexingPipeline:
 
     async def run(self, scope: Scope | None = None) -> IndexingStats:
         await self._ensure_authorized()
-        await self._ensure_admitted()
-        scanned = indexed = skipped = suppressed = failed = 0
-        errors: list[str] = []
+        lease = await self._acquire_lease()
+        try:
+            scanned = indexed = skipped = suppressed = failed = 0
+            errors: list[str] = []
 
-        async for ref in self._connector.full_scan(scope or Scope()):
-            scanned += 1
-            outcome = await self.index_ref(ref)
-            if outcome.status == "indexed":
-                indexed += 1
-            elif outcome.status == "skipped_unchanged":
-                skipped += 1
-            elif outcome.status == "suppressed":
-                suppressed += 1
-            else:
-                failed += 1
-                if outcome.error:
-                    errors.append(outcome.error)
+            async for ref in self._connector.full_scan(scope or Scope()):
+                scanned += 1
+                outcome = await self._index_ref_inner(ref)
+                if outcome.status == "indexed":
+                    indexed += 1
+                elif outcome.status == "skipped_unchanged":
+                    skipped += 1
+                elif outcome.status == "suppressed":
+                    suppressed += 1
+                else:
+                    failed += 1
+                    if outcome.error:
+                        errors.append(outcome.error)
 
-        return IndexingStats(
-            scanned=scanned,
-            indexed=indexed,
-            skipped_unchanged=skipped,
-            suppressed=suppressed,
-            failed=failed,
-            errors=tuple(errors),
-        )
+            return IndexingStats(
+                scanned=scanned,
+                indexed=indexed,
+                skipped_unchanged=skipped,
+                suppressed=suppressed,
+                failed=failed,
+                errors=tuple(errors),
+            )
+        finally:
+            if lease is not None:
+                await lease.release()
 
     async def index_ref(self, ref: DocumentRef, *, force: bool = False) -> ReindexOutcome:
         """索引单个文档。增量同步与管理面单篇重跑都走这里。
@@ -170,7 +177,16 @@ class IndexingPipeline:
         `force=True` 用于单篇重跑：跳过"内容未变"短路，强制重新切分索引。
         """
         await self._ensure_authorized()
-        await self._ensure_admitted()
+        lease = await self._acquire_lease()
+        try:
+            return await self._index_ref_inner(ref, force=force)
+        finally:
+            if lease is not None:
+                await lease.release()
+
+    async def _index_ref_inner(
+        self, ref: DocumentRef, *, force: bool = False
+    ) -> ReindexOutcome:
         try:
             if await self._suppression.is_suppressed(
                 self._tenant_id,

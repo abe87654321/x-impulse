@@ -8,11 +8,11 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `505 passed, 2 skipped`（无需数据库） |
-| 集成测试 | `66 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
+| 单元测试 | `511 passed, 2 skipped`（无需数据库） |
+| 集成测试 | `68 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
 | 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
-| 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计 |
+| 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计、deployment 部署清单 |
 
 ## 二、按模块进度
 
@@ -31,7 +31,7 @@
 | 可观测性 | FR-15-01~08 | 结构化日志必含字段 schema；全链路 trace 落 `query_traces`（rewrite/retrieve_generate/persist + 检索内部 cache_lookup/bm25_vector_recall/fusion/permission_revalidate/rerank 与 generation/citation_binding span）与 OTLP 导出（`/admin/traces/{id}`）；Prometheus 指标；可配置安全告警；删除链路可观测（`/admin/deletion/observability`）；运营视角看板（`/admin/operations/dashboard`：空答率/低置信占比/点踩率/检索失败 Top-N/知识盲区）；SLO 目标与燃尽（`/admin/observability/slo`）；向量库健康（`/admin/observability/vector-health`） |
 | 评测与质量运营 | FR-10 | 评测集管理（强制 PII 脱敏）、自动评测（命中/引用正确/幻觉/拒答率）、回归对比、分场景报表、坏例归因、点踩反馈转评测集、评测集版本；线上抽检（可配比例确定性抽样 + 人工评分 `/admin/review`，迁移 `0009_online_review.sql`）；迁移 `0005_eval_runs.sql` |
 | 审计与隐私 | FR-09 / FR-12-16 | 审计哈希链、PII 字段加密、提问原文默认不留存；管理面留存开关 + 开启/关闭独立审计 |
-| 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警）；索引侧资源隔离策略（批处理窗口/查询预留容量，`/admin/settings/resource-isolation`） |
+| 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警）；索引侧资源隔离策略（批处理窗口/查询预留容量，`/admin/settings/resource-isolation`）与运行时门禁（并发租约/查询负载保护） |
 | API 层 / 用户端 | FR-07（部分） | `/health`、`/metrics`、Web 门户 `/` 与 `/portal`（响应式/中英切换/历史/收藏/Markdown 导出）；`/v1/ask`、`/v1/ask/stream`、`/v1/feedback`、`/v1/interception-appeals`；开放检索 `/v1/retrieval`；答案与引用查询/分享权限 `/v1/answers/{id}`；IM webhook `/v1/channels/{wecom|dingtalk|slack}/webhook`（可配主动回推 sender）；服务端收藏与历史 `/v1/favorites`、`/v1/history`（门户已接服务端 API）；渠道 webhook 可选签名校验（WeCom/DingTalk/Slack，环境变量配置密钥）；坐席侧边栏 `/sidebar`；会话导出 `/v1/sessions/{id}/export`（Markdown/可打印 HTML）；`/v1/retrieval/diagnostics`（+ 单页 UI） |
 | 管理面 API / UI | FR-08-01~12 | 统一管理面 ASGI 入口；知识源 CRUD；文档浏览/chunk 查看/一键屏蔽/单篇重跑；检索参数在线调优 + 灰度发布 + 单页配置页；术语表管理；敏感词管理；反馈处理闭环；精选问答管理（已接入问答主链路）；用量分析看板；系统监控；知识盲区报告；冲突检测报告 |
 
@@ -103,6 +103,9 @@
 - 渠道 webhook 签名校验（WeCom/DingTalk/Slack）与门户接服务端历史/收藏
 - FR-16-05 索引侧资源隔离策略（批处理窗口 + 查询预留容量，IndexingPipeline gate）
 - 补齐 user_favorites / 会话导出 / 运营看板 Postgres 集成测试
+- FR-16-05 运行时门禁（RuntimeIndexingGate 并发租约/查询容量探测/lease 释放）
+- 渠道本地 HTTP 传输测试 + 冒烟工具 `kb/channel_smoke.py` + 门户 Chromium 浏览器 E2E
+- 覆盖率工具接入（组合覆盖率 88%）与部署自检 `kb/deploy_check.py` + `docs/deployment.md`
 
 ## 四、卡点与已知问题
 

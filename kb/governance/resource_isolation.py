@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Protocol
@@ -77,10 +77,24 @@ class IndexAdmissionDecision:
         }
 
 
+class IndexingLease:
+    def __init__(
+        self,
+        decision: IndexAdmissionDecision,
+        release: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self.decision = decision
+        self._release = release
+
+    async def release(self) -> None:
+        if self._release is not None:
+            await self._release()
+
+
 class IndexingGate(Protocol):
-    async def admit(
+    async def acquire(
         self, tenant_id: str, source_id: str, *, now: datetime | None = None
-    ) -> IndexAdmissionDecision: ...
+    ) -> IndexingLease: ...
 
 
 class ResourceIsolationService:
@@ -126,6 +140,11 @@ class ResourceIsolationService:
             tenant_id, INDEX_GPU_WINDOW_KEY, policy.to_dict(), updated_by
         )
         return policy
+
+    async def acquire(
+        self, tenant_id: str, source_id: str, *, now: datetime | None = None
+    ) -> IndexingLease:
+        return IndexingLease(await self.admit(tenant_id, source_id, now=now))
 
     async def admit(
         self, tenant_id: str, source_id: str, *, now: datetime | None = None
@@ -222,6 +241,7 @@ __all__ = [
     "IndexAdmissionDecision",
     "IndexingDeferredError",
     "IndexingGate",
+    "IndexingLease",
     "ResourceIsolationError",
     "ResourceIsolationService",
     "ResourcePolicy",
