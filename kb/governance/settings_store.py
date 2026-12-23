@@ -20,6 +20,8 @@ class SettingsStore(Protocol):
 
     async def put(self, tenant_id: str, key: str, value: object, updated_by: str) -> int: ...
 
+    async def delete(self, tenant_id: str, key: str) -> None: ...
+
 
 class InMemorySettingsStore:
     def __init__(self) -> None:
@@ -35,6 +37,10 @@ class InMemorySettingsStore:
         version = self._versions.get((tenant_id, key), 0) + 1
         self._versions[(tenant_id, key)] = version
         return version
+
+    async def delete(self, tenant_id: str, key: str) -> None:
+        self._values.get(tenant_id, {}).pop(key, None)
+        self._versions.pop((tenant_id, key), None)
 
 
 class PostgresSettingsStore:
@@ -63,6 +69,13 @@ class PostgresSettingsStore:
             await conn.close()
         return int(version)
 
+    async def delete(self, tenant_id: str, key: str) -> None:
+        conn = await asyncpg.connect(self._dsn)
+        try:
+            await conn.execute(_DELETE_SQL, tenant_id, key)
+        finally:
+            await conn.close()
+
 
 _LOAD_SQL = """
 SELECT setting_key, value FROM service_settings
@@ -79,6 +92,9 @@ SET value = EXCLUDED.value,
     updated_at = now()
 RETURNING version
 """
+
+
+_DELETE_SQL = "DELETE FROM service_settings WHERE tenant_id = $1 AND setting_key = $2"
 
 
 def _decode(value: object) -> object:

@@ -118,9 +118,7 @@ async def test_admin_retrieval_updates_glossary():
 async def test_admin_retrieval_staged_rollout_promote_and_discard():
     service = RetrievalSettingsService(InMemorySettingsStore())
     app = create_admin_retrieval_app(service)
-    body = json.dumps(
-        {"updates": {"retrieval.top_k": 20}, "rollout_percent": 10}
-    ).encode()
+    body = json.dumps({"updates": {"retrieval.top_k": 20}, "rollout_percent": 10}).encode()
 
     status, payload = await _call(
         app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
@@ -128,9 +126,7 @@ async def test_admin_retrieval_staged_rollout_promote_and_discard():
     assert status == 200
     assert payload["values"] == {}
 
-    status, payload = await _call(
-        app, "GET", "/admin/settings/retrieval", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/settings/retrieval", headers=_headers())
     assert status == 200
     assert payload["staged"] == {"percent": 10, "values": {"retrieval.top_k": 20}}
 
@@ -140,9 +136,7 @@ async def test_admin_retrieval_staged_rollout_promote_and_discard():
     assert status == 200
     assert payload["values"]["retrieval.top_k"] == 20
 
-    status, _ = await _call(
-        app, "POST", "/admin/settings/retrieval/promote", headers=_headers()
-    )
+    status, _ = await _call(app, "POST", "/admin/settings/retrieval/promote", headers=_headers())
     assert status == 400
 
 

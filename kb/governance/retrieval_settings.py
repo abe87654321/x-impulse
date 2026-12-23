@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
@@ -25,6 +26,7 @@ VECTOR_WEIGHT_KEY = "retrieval.vector_weight"
 TOP_K_KEY = "retrieval.top_k"
 MIN_SCORE_KEY = "retrieval.min_score"
 GLOSSARY_KEY = "retrieval.term_glossary"
+STAGED_KEY = "retrieval.staged"
 ALLOWED_SETTING_KEYS = (
     AUTHORITATIVE_DOCS_KEY,
     FUSION_KEY,
@@ -87,11 +89,24 @@ class RetrievalSettingsService:
         self._require(roles, self._readers, "读取检索设置")
         return await self._load_overrides(tenant_id)
 
-    async def config_for(self, tenant_id: str, base: RetrievalConfig) -> RetrievalConfig:
-        return apply_retrieval_overrides(base, await self._load_overrides(tenant_id))
+    async def config_for(
+        self,
+        tenant_id: str,
+        base: RetrievalConfig,
+        *,
+        cohort_key: str | None = None,
+    ) -> RetrievalConfig:
+        overrides = await self._merged_overrides(tenant_id, cohort_key)
+        return apply_retrieval_overrides(base, overrides)
 
-    async def glossary_for(self, tenant_id: str, default: Glossary | None = None) -> Glossary:
-        overrides = await self._load_overrides(tenant_id)
+    async def glossary_for(
+        self,
+        tenant_id: str,
+        default: Glossary | None = None,
+        *,
+        cohort_key: str | None = None,
+    ) -> Glossary:
+        overrides = await self._merged_overrides(tenant_id, cohort_key)
         raw = overrides.get(GLOSSARY_KEY)
         if raw is None:
             return default if default is not None else Glossary(entries=())
@@ -100,6 +115,10 @@ class RetrievalSettingsService:
         except ValueError as exc:
             raise RetrievalSettingsError(str(exc)) from exc
 
+    async def staged_for(self, roles: Sequence[str], tenant_id: str) -> dict[str, object] | None:
+        self._require(roles, self._readers, "读取检索设置")
+        return await self._load_staged(tenant_id)
+
     async def update(
         self,
         roles: Sequence[str],
@@ -107,23 +126,102 @@ class RetrievalSettingsService:
         updates: Mapping[str, object],
         *,
         updated_by: str,
+        rollout_percent: int = 100,
     ) -> dict[str, object]:
         self._require(roles, self._writers, "修改检索设置")
+        if (
+            isinstance(rollout_percent, bool)
+            or not isinstance(rollout_percent, int)
+            or not 1 <= rollout_percent <= 100
+        ):
+            raise RetrievalSettingsError("rollout_percent 必须是 1..100 的整数")
         normalized = {key: _normalize_value(key, value) for key, value in updates.items()}
         existing = await self._load_overrides(tenant_id)
-        apply_retrieval_overrides(_validation_base(), {**existing, **normalized})
-        for key, value in normalized.items():
+        if rollout_percent == 100:
+            apply_retrieval_overrides(_validation_base(), {**existing, **normalized})
+            for key, value in normalized.items():
+                await self._store.put(tenant_id, key, value, updated_by)
+            return {**existing, **normalized}
+        staged = await self._load_staged(tenant_id)
+        staged_values = staged["values"] if staged is not None else {}
+        assert isinstance(staged_values, dict)
+        merged_staged = {**staged_values, **normalized}
+        apply_retrieval_overrides(_validation_base(), {**existing, **merged_staged})
+        await self._store.put(
+            tenant_id,
+            STAGED_KEY,
+            {"percent": rollout_percent, "values": merged_staged},
+            updated_by,
+        )
+        return existing
+
+    async def promote(
+        self, roles: Sequence[str], tenant_id: str, *, updated_by: str
+    ) -> dict[str, object]:
+        self._require(roles, self._writers, "发布检索设置")
+        staged = await self._load_staged(tenant_id)
+        if staged is None:
+            raise RetrievalSettingsError("没有待发布的灰度配置")
+        existing = await self._load_overrides(tenant_id)
+        values = staged["values"]
+        assert isinstance(values, dict)
+        for key, value in values.items():
             await self._store.put(tenant_id, key, value, updated_by)
-        return {**existing, **normalized}
+        await self._store.delete(tenant_id, STAGED_KEY)
+        return {**existing, **values}
+
+    async def discard(self, roles: Sequence[str], tenant_id: str) -> None:
+        self._require(roles, self._writers, "丢弃检索灰度配置")
+        await self._store.delete(tenant_id, STAGED_KEY)
+
+    async def _merged_overrides(self, tenant_id: str, cohort_key: str | None) -> dict[str, object]:
+        active = await self._load_overrides(tenant_id)
+        staged = await self._load_staged(tenant_id)
+        if staged is None:
+            return active
+        percent = staged["percent"]
+        assert isinstance(percent, int)
+        if _in_rollout(tenant_id, cohort_key, percent):
+            values = staged["values"]
+            assert isinstance(values, dict)
+            return {**active, **values}
+        return active
 
     async def _load_overrides(self, tenant_id: str) -> dict[str, object]:
         stored = await self._store.load(tenant_id)
         return {key: stored[key] for key in ALLOWED_SETTING_KEYS if key in stored}
 
+    async def _load_staged(self, tenant_id: str) -> dict[str, object] | None:
+        stored = await self._store.load(tenant_id)
+        raw = stored.get(STAGED_KEY)
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise RetrievalSettingsError("灰度配置格式非法")
+        percent = raw.get("percent")
+        values = raw.get("values")
+        if (
+            isinstance(percent, bool)
+            or not isinstance(percent, int)
+            or not 1 <= percent <= 99
+            or not isinstance(values, dict)
+        ):
+            raise RetrievalSettingsError("灰度配置格式非法")
+        return {"percent": percent, "values": values}
+
     @staticmethod
     def _require(roles: Sequence[str], allowed: frozenset[str], action: str) -> None:
         if not any(role in allowed for role in roles):
             raise SettingsWriteDenied(f"当前角色无权{action}")
+
+
+def _in_rollout(tenant_id: str, cohort_key: str | None, percent: int) -> bool:
+    """灰度分桶：按 (tenant, cohort_key) 稳定哈希到 0..99，< percent 命中。"""
+    if cohort_key is None:
+        return False
+    digest = hashlib.sha256(f"{tenant_id}\x00{cohort_key}".encode()).digest()
+    bucket = int.from_bytes(digest[:4], "big") % 100
+    return bucket < percent
 
 
 def _normalize_value(key: str, value: object) -> object:
@@ -172,6 +270,7 @@ __all__ = [
     "FUSION_KEY",
     "GLOSSARY_KEY",
     "MIN_SCORE_KEY",
+    "STAGED_KEY",
     "TOP_K_KEY",
     "VECTOR_WEIGHT_KEY",
     "RetrievalSettingsError",

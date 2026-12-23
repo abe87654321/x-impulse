@@ -4,7 +4,7 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~13、FR-04-14a、FR-04-16、FR-04-17 · FR-05-10 · FR-12-16 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~13、FR-04-14a、FR-04-16、FR-04-17 · FR-05-10 · FR-08-04 · FR-08-11 · FR-12-16 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
@@ -217,11 +217,21 @@ class RecallFilter:
   术语表）。`ChatService(retrieval_settings=...)` 每请求解析术语表，组合根
   `build_chat_service_from_env` 注入 `PostgresSettingsStore`，管理员修改后即时生效。
 - **管理 API**：`create_admin_retrieval_app(service)` 提供
-  `GET /admin/settings/retrieval` 与 `PUT /admin/settings/retrieval`（body
-  `{"updates": {...}}`）。身份取 `x-principal-id` + `x-roles` + `x-tenant-id`；写角色沿用
+  `GET /admin/settings/retrieval`（返回 `values` 与 `staged`）、
+  `PUT /admin/settings/retrieval`（body `{"updates": {...}, "rollout_percent": 100}`）、
+  `POST /admin/settings/retrieval/promote`、`POST /admin/settings/retrieval/discard`。
+  身份取 `x-principal-id` + `x-roles` + `x-tenant-id`；写角色沿用
   设置项默认（system_admin / implementation_consultant），读角色 system_admin /
-  security_auditor / implementation_consultant；`x-actor-type: agent` 的 PUT 返回 403
+  security_auditor / implementation_consultant；`x-actor-type: agent` 的写操作返回 403
   （A-13 / NG-4）；未知键或非法值返回 400。
+- **灰度发布**：`rollout_percent` 取 1~99 时更新写入 `retrieval.staged`
+  `{"percent": N, "values": {...}}`，不直接改生效值；`rollout_percent=100` 直接写入生效覆盖。
+  `config_for` / `glossary_for` 接收 `cohort_key`（调用方传 `ctx.principal.id`），
+  按 `sha256(tenant_id \x00 cohort_key)` 稳定分桶到 0..99，`< percent` 命中灰度值、否则用现有生效值；
+  无 `cohort_key`（如匿名）不进灰度。`promote` 把灰度值写入生效键并清除 staged；`discard` 丢弃。
+- **可视化配置页**：`GET /admin/settings/retrieval/ui` 返回无外部依赖的单页 HTML，
+  可填写 principal/roles/tenant 并在页面上读写参数、术语表、`rollout_percent`、发布/丢弃灰度
+  （页面本身不鉴权，所有数据操作走上述带请求头的 API）。
 
 ---
 
@@ -337,8 +347,7 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **管理面可视化 UI / 灰度发布**（FR-08-11）与**术语表管理界面**（FR-08-04）未包含：
-  当前只提供参数/术语表的配置入口、持久化与 API。
+- **FR-08-11 的生成参数可视化配置**未包含：当前配置页覆盖检索参数与术语表，不含生成模型参数。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史默认由调用方随请求提供（不落库原文）；开启 `KB_RETAIN_RAW_QUESTIONS=true` 后

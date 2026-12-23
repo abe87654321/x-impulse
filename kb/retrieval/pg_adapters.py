@@ -305,16 +305,17 @@ class HybridRetrievalService:
             reranker,
         )
 
-    async def _current_config(self) -> RetrievalConfig:
-        """FR-04-13：每次检索读取管理面覆盖值，修改后即时生效。"""
+    async def _current_config(self, ctx: DelegationContext) -> RetrievalConfig:
+        """FR-04-13：每次检索读取管理面覆盖值，修改后即时生效（含灰度分桶）。"""
         if self._settings is None:
             return self._config
-        return await self._settings.config_for(self._tenant_id, self._config)
+        cohort_key = ctx.principal.id if ctx.principal is not None else None
+        return await self._settings.config_for(self._tenant_id, self._config, cohort_key=cohort_key)
 
     async def retrieve(
         self, ctx: DelegationContext, query: str, *, k: int | None = None
     ) -> list[RetrievedChunk]:
-        config = await self._current_config()
+        config = await self._current_config(ctx)
         return await self._retriever.retrieve(
             ctx, query, tenant_id=self._tenant_id, k=k, config=config
         )
@@ -322,7 +323,7 @@ class HybridRetrievalService:
     async def retrieve_with_trace(
         self, ctx: DelegationContext, query: str, *, k: int | None = None
     ) -> tuple[list[RetrievedChunk], RetrievalTrace]:
-        config = await self._current_config()
+        config = await self._current_config(ctx)
         return await self._retriever.retrieve_with_trace(
             ctx, query, tenant_id=self._tenant_id, k=k, config=config
         )

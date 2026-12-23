@@ -121,9 +121,7 @@ async def test_glossary_setting_round_trip_and_default() -> None:
 
 async def test_staged_rollout_cohort_promote_and_discard() -> None:
     service = RetrievalSettingsService(InMemorySettingsStore())
-    await service.update(
-        [ROLE_SYSTEM_ADMIN], "t1", {"retrieval.top_k": 5}, updated_by="a"
-    )
+    await service.update([ROLE_SYSTEM_ADMIN], "t1", {"retrieval.top_k": 5}, updated_by="a")
     staged_result = await service.update(
         [ROLE_SYSTEM_ADMIN],
         "t1",
@@ -140,8 +138,7 @@ async def test_staged_rollout_cohort_promote_and_discard() -> None:
     }
     assert (await service.config_for("t1", _base())).top_k == 5
     tops = {
-        (await service.config_for("t1", _base(), cohort_key=f"user{i}")).top_k
-        for i in range(100)
+        (await service.config_for("t1", _base(), cohort_key=f"user{i}")).top_k for i in range(100)
     }
     assert tops == {5, 20}
 
@@ -188,8 +185,7 @@ async def test_staged_glossary_rollout_respects_cohort() -> None:
         rollout_percent=50,
     )
     seen = {
-        (await service.glossary_for("t1", cohort_key=f"user{i}")).entries[0][1]
-        for i in range(100)
+        (await service.glossary_for("t1", cohort_key=f"user{i}")).entries[0][1] for i in range(100)
     }
     assert seen == {("费用报销",), ("新同义词",)}
 

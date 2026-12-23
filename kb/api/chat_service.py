@@ -137,10 +137,13 @@ class ChatService:
         self._retrieval_settings = retrieval_settings
         self._retain_raw_questions = retain_raw_questions
 
-    async def _resolve_glossary(self, tenant_id: str) -> Glossary:
+    async def _resolve_glossary(self, ctx: DelegationContext, tenant_id: str) -> Glossary:
         if self._retrieval_settings is None:
             return self._glossary
-        return await self._retrieval_settings.glossary_for(tenant_id, self._glossary)
+        cohort_key = ctx.principal.id if ctx.principal is not None else None
+        return await self._retrieval_settings.glossary_for(
+            tenant_id, self._glossary, cohort_key=cohort_key
+        )
 
     async def _load_history(
         self, ctx: DelegationContext, tenant_id: str, session: str
@@ -182,7 +185,7 @@ class ChatService:
             history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
-        glossary = await self._resolve_glossary(tenant_id)
+        glossary = await self._resolve_glossary(ctx, tenant_id)
         expanded = expand_query(rewritten.rewritten, glossary)
         await self._begin_query(
             ctx,
@@ -241,7 +244,7 @@ class ChatService:
             history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
-        glossary = await self._resolve_glossary(tenant_id)
+        glossary = await self._resolve_glossary(ctx, tenant_id)
         expanded = expand_query(rewritten.rewritten, glossary)
         await self._begin_query(
             ctx,
