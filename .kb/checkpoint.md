@@ -2,35 +2,24 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T04:59:49+00:00 |
-| HEAD | `cfce6aa5bb28`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:08:38+00:00 |
+| HEAD | `30b244c2015c`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`386 passed, 2 skipped, 30 deselected`（0.94s，无需数据库） |
-| 集成测试 | 实跑：`30 passed, 388 deselected`（18.87s，`make up` 后） |
+| 单元测试 | 实跑：`392 passed, 2 skipped, 34 deselected`（0.95s，无需数据库） |
+| 集成测试 | 实跑：`34 passed, 394 deselected`（22.29s，`make up` 后） |
 
 ## 1. 手头这一步
 
-按顺序完成检索链路剩余 P1 四项（均按 ECC intent-driven + TDD：RED 测试 → GREEN 实现提交）：
-
-- **FR-04-03 查询扩展**（RED 00ee8f8 → GREEN e9c8937）：
-  `kb/retrieval/query_expansion.py`（`Glossary` / `parse_glossary_json` / `build_glossary_from_env` /
-  `expand_query`）；术语表来自 `KB_TERM_GLOSSARY`（内联 JSON）或 `KB_TERM_GLOSSARY_FILE`；
-  `ChatService(glossary=...)` 在改写后扩展查询，`build_chat_service_from_env` 自动装配。
-- **FR-04-10 时效性加权**（RED 020c406 → GREEN 80bd372）：
-  `fuse` 结果按 `(score 降序, source_updated_at 降序)` 排序，同分时更新时间更近排前；
-  无时间戳排最后。
-- **FR-04-11 权威度加权**（RED 248b1d3 → GREEN 843186a）：
-  `RetrievalConfig.authority_weight`（默认 0.2）+ `authoritative_doc_ids`；`fuse` 对权威文档
-  `score += authority_weight`；`kb/governance/retrieval_settings.py` 持久化 `retrieval.authoritative_doc_ids`
-  于 `service_settings`；`kb/api/admin_retrieval.py` 提供 `GET/PUT /admin/settings/retrieval`
-  （角色鉴权、agent PUT 403）；`HybridRetrievalService(settings=...)` 每请求读取。
-- **FR-04-13 参数在线调优**（GREEN cfce6aa）：
-  `RetrievalSettingsService` 扩展键 `retrieval.fusion` / `retrieval.bm25_weight` /
-  `retrieval.vector_weight` / `retrieval.top_k` / `retrieval.min_score`；`Retriever` 支持每调用
-  `config=` 覆盖；缓存键加入 `RetrievalConfig.cache_signature()`（调参不误命中旧缓存）；
-  `build_hybrid_retrieval_service_from_env` 注入 `PostgresSettingsStore`；集成测试验证
-  `min_score` 修改后即时生效。
-- TD-04 同步 §1·8、§2·2 补充、§2·5。
+- **FR-08-04 术语表管理**（GREEN 8152a68）：`retrieval.term_glossary` 持久化于
+  `service_settings`（`RetrievalSettingsService.glossary_for`），管理 API
+  `GET/PUT /admin/settings/retrieval` 可维护；`ChatService(retrieval_settings=...)` 每请求读取，
+  `build_chat_service_from_env` 注入 `PostgresSettingsStore`，修改即时生效。
+- **FR-12-16 显式留存开关 + FR-05-10 服务端会话记忆**（GREEN 30b244c）：
+  `ChatService(retain_raw_questions=False)` 默认仍不落原文；只有显式
+  `KB_RETAIN_RAW_QUESTIONS=true`（`retain_raw_questions_from_env`，非法值报错）时：
+  `queries.raw_text` / `rewritten_text` 落库；请求未传 `history` 时自动从 `queries` 加载同会话
+  最近 10 轮 `raw_text` 参与改写；审计 query payload 记 `raw_retained` 标志（不记原文）。
+- TD-04 同步 §1·6、§2·5、§7。
 
 ## 2. 试过并否决的
 
@@ -44,6 +33,7 @@
 | 诊断 trace 输出二次校验被拒的 chunk_id/doc_id | 被拒候选属于无权内容，暴露 ID 会泄露其存在；改为只输出拒绝计数 |
 | 调参只改内存配置或缓存键不含检索配置 | 多副本/缓存命中下不会即时生效；改为 `service_settings` 持久化 + 每请求读取 + `cache_signature` 进缓存键 |
 | `retrieval_settings` 顶层 import 到 `kb.retrieval.models` 与 pg_adapters 互导 | `kb/retrieval/__init__` 触发循环导入；pg_adapters 改为 TYPE_CHECKING 延迟导入 |
+| 默认落问题原文以支持多轮改写 | 违反 FR-12-16 默认不留存；改为显式 `KB_RETAIN_RAW_QUESTIONS=true` 开关，默认仅用调用方 `history` |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35 的结论在 `.kb/decisions.md`。）
 
@@ -59,16 +49,18 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（00ee8f8..cfce6aa 共 8 个提交 + 本 ck-save；git push* 为 ask）
+# 1. 推送（8152a68..30b244c 共 2 个 GREEN 提交 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
-- 检索 FR-04 范围（01~13、14a、16、17）已完成实现；剩余候选（需先与用户确认）：
-  1. 管理面可视化 UI / 灰度发布（FR-08-11）与术语表管理界面（FR-08-04）——当前只有配置入口/API。
+- 剩余候选（需先与用户确认）：
+  1. 管理面可视化 UI / 灰度发布（FR-08-11）、术语表管理界面（FR-08-04 的界面部分）。
   2. FR-04-12 诊断可视化前端面板 UI（当前为 JSON 数据面 + `/v1/retrieval/diagnostics`）。
-  3. 服务端持久化会话记忆需先实现 FR-12-16 显式留存机制（当前 `history` 由调用方提供）。
+  3. FR-12-16 改成管理面可切换开关并让「开启留存」动作本身入独立审计事件（当前为部署级环境开关，
+     审计仅在查询 payload 记 `raw_retained`）。
   4. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
-  5. 其他 FR 模块的 P0/P1 缺口（按用户优先级另行选择）。
+  5. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
+     及其他 FR 模块缺口——按用户优先级选择。
 
 ## 5. 本次会话未解决的疑问
 
