@@ -76,6 +76,7 @@ async def test_admin_explain_returns_full_replay_chain():
     assert payload["explanation"]["audit_events"][0]["action"] == "answered"
     assert repo.calls == [("t1", "ans_1")]
 
+    repo.found = False
     status, _ = await _call(
         app, "GET", "/admin/answers/missing/explain", headers=_headers()
     )

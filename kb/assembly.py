@@ -28,6 +28,10 @@ from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.governance.ai_compliance import AiComplianceService
+from kb.governance.answer_explain import (
+    AnswerExplainService,
+    PostgresAnswerExplainRepository,
+)
 from kb.governance.conflict_detection import (
     ConflictDetectionService,
     PostgresConflictRepository,
@@ -220,6 +224,7 @@ def build_admin_app_from_env(
             PostgresObservabilityRepository(resolved_dsn), settings=settings_store
         ),
         compliance=AiComplianceService(settings_store, audit=audit_store),
+        explain=AnswerExplainService(PostgresAnswerExplainRepository(resolved_dsn)),
     )
 
 
