@@ -25,12 +25,15 @@ from kb.api.admin_gaps import create_admin_gaps_app
 from kb.api.admin_intervention import create_admin_intervention_app
 from kb.api.admin_monitor import create_admin_monitor_app
 from kb.api.admin_observability import create_admin_observability_app
+from kb.api.admin_operations import create_admin_operations_app
 from kb.api.admin_privacy import create_admin_privacy_app
 from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_settings import create_admin_settings_app
+from kb.api.admin_slo import create_admin_slo_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
 from kb.api.admin_traces import create_admin_traces_app
 from kb.api.admin_usage import create_admin_usage_app
+from kb.api.admin_vector_health import create_admin_vector_health_app
 from kb.governance.ai_compliance import AiComplianceService
 from kb.governance.ai_filing import AiFilingService
 from kb.governance.answer_explain import AnswerExplainService
@@ -43,12 +46,15 @@ from kb.governance.feedback import FeedbackService
 from kb.governance.human_intervention import HumanInterventionService
 from kb.governance.knowledge_gaps import KnowledgeGapService
 from kb.governance.observability import ObservabilityService
+from kb.governance.operations_dashboard import OperationsDashboardService
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
+from kb.governance.slo import SloService
 from kb.governance.system_monitor import SystemMonitorService
 from kb.governance.tracing import TraceQueryService
 from kb.governance.usage_analytics import UsageAnalyticsService
+from kb.governance.vector_health import VectorHealthService
 
 Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -89,6 +95,8 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("gaps", _is_prefix("/admin/knowledge-gaps")),
     ("conflicts", _is_prefix("/admin/conflicts")),
     ("evaluation", _is_prefix("/admin/eval")),
+    ("slo", _is_prefix("/admin/observability/slo")),
+    ("vector_health", _is_prefix("/admin/observability/vector-health")),
     ("observability", _is_prefix("/admin/observability")),
     ("filing", _is_prefix("/admin/compliance/filing")),
     ("compliance", _is_prefix("/admin/compliance")),
@@ -96,6 +104,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("intervention", _is_prefix("/admin/intervention")),
     ("traces", _is_prefix("/admin/traces")),
     ("deletion", _is_prefix("/admin/deletion")),
+    ("operations", _is_prefix("/admin/operations")),
 )
 
 
@@ -144,6 +153,9 @@ def create_admin_app(
     filing: AiFilingService | None = None,
     traces: TraceQueryService | None = None,
     deletion: DeletionObservabilityService | None = None,
+    operations: OperationsDashboardService | None = None,
+    slo: SloService | None = None,
+    vector_health: VectorHealthService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -187,6 +199,12 @@ def create_admin_app(
         apps["traces"] = create_admin_traces_app(traces)
     if deletion is not None:
         apps["deletion"] = create_admin_deletion_app(deletion)
+    if operations is not None:
+        apps["operations"] = create_admin_operations_app(operations)
+    if slo is not None:
+        apps["slo"] = create_admin_slo_app(slo)
+    if vector_health is not None:
+        apps["vector_health"] = create_admin_vector_health_app(vector_health)
     return compose_admin_apps(apps)
 
 

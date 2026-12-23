@@ -8,7 +8,7 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `479 passed, 2 skipped`（无需数据库） |
+| 单元测试 | `485 passed, 2 skipped`（无需数据库） |
 | 集成测试 | `61 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
 | 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`） |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
@@ -28,7 +28,7 @@
 | 生成与引用 | FR-05 | 流式生成、逐句引用绑定（P0 校验）、无依据拒答；抽取式 / OpenAI 兼容生成器 |
 | 合规删除链路 | FR-12-04 | 文档级贯穿式删除（十处）、主体删除 T-1/T-2、抑制清单、删除证明、加密擦除、KMS/Vault、S3 原文存储（含版本/Object Lock 硬化）、备份轮转与设置、保留期清除 CLI |
 | 生成式 AI 合规 | FR-14-01/02/04/05/06/07/08/09 | 可配置禁答话题（命中拒答 + security 审计 `forbidden_topic_blocked`）；AIGC 标识可配置（ask/stream 追加）；拦截申诉接口 `/v1/interception-appeals` 写审计；知识源授权依据/使用范围字段（`sources.authorization_basis`/`usage_scope`，管理面可维护，未登记时 `IndexingPipeline` 抛 `SourceUnauthorizedError` 阻断入库）；管理面 `/admin/compliance/*`；备案适用性判定与材料输出 `/admin/compliance/filing`；人工干预 `/admin/intervention/*`（答案下架记录 + 紧急停用问答关键词，命中拒答 `qa_disabled`）；答案可解释回放 `GET /admin/answers/{id}/explain`（问题/答案/引用快照/审计事件） |
-| 可观测性 | FR-15-01/02/03/04/05 | 结构化日志必含字段 schema；全链路 trace 落 `query_traces`（rewrite/retrieve_generate/persist span）与 OTLP 导出（`/admin/traces/{id}`）；Prometheus 指标；可配置安全告警；删除链路可观测（`/admin/deletion/observability`：十处状态/失败/耗时、限制处理数、抑制清单命中；抑制命中写 security 审计） |
+| 可观测性 | FR-15-01~08 | 结构化日志必含字段 schema；全链路 trace 落 `query_traces`（rewrite/retrieve_generate/persist span）与 OTLP 导出（`/admin/traces/{id}`）；Prometheus 指标；可配置安全告警；删除链路可观测（`/admin/deletion/observability`）；运营视角看板（`/admin/operations/dashboard`：空答率/低置信占比/点踩率/检索失败 Top-N/知识盲区）；SLO 目标与燃尽（`/admin/observability/slo`）；向量库健康（`/admin/observability/vector-health`） |
 | 评测与质量运营 | FR-10 | 评测集管理（强制 PII 脱敏）、自动评测（命中/引用正确/幻觉/拒答率）、回归对比、分场景报表、坏例归因、点踩反馈转评测集、评测集版本；迁移 `0005_eval_runs.sql` |
 | 审计与隐私 | FR-09 / FR-12-16 | 审计哈希链、PII 字段加密、提问原文默认不留存；管理面留存开关 + 开启/关闭独立审计 |
 | 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警） |
@@ -95,6 +95,7 @@
 - FR-14-01/02 备案适用性判定辅助与备案材料输出（部署形态/公众条件/模型/语料来源/安全措施）
 - FR-15-01/02 结构化日志 schema + 全链路 trace（迁移 0008 `query_traces` + OTLP 导出）
 - FR-15-04 删除链路可观测 API + 抑制清单命中审计
+- FR-15-06 运营视角看板；FR-15-07 SLO/错误预算燃尽；FR-15-08 向量库健康探测
 
 ## 四、卡点与已知问题
 
@@ -119,5 +120,5 @@
 ## 五、下一步候选（按建议顺序）
 
 1. Q-16 评测集到位后：标定融合权重、测双深度基线、决定是否启用重排
-2. FR-14-10 特殊场景（P2）、FR-15-06~08（运营看板/SLO/向量库健康）按 PRD 优先级确认后再开
+2. FR-14-10 特殊场景（P2）按 PRD 优先级确认后再开；其余 Phase 2/3 预留项待定
 3. 其余 Phase 2/3 预留项按 PRD 优先级确认后再开

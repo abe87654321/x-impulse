@@ -61,10 +61,15 @@ from kb.governance.observability import (
     ObservabilityService,
     PostgresObservabilityRepository,
 )
+from kb.governance.operations_dashboard import (
+    OperationsDashboardService,
+    PostgresOperationsDashboardRepository,
+)
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
+from kb.governance.slo import SloService
 from kb.governance.system_monitor import (
     PostgresSystemMonitorRepository,
     SystemMonitorService,
@@ -78,6 +83,12 @@ from kb.governance.tracing import (
 from kb.governance.usage_analytics import (
     PostgresUsageAnalyticsRepository,
     UsageAnalyticsService,
+)
+from kb.governance.vector_health import (
+    MemoryVectorHealthProbe,
+    QdrantVectorHealthProbe,
+    UrllibQdrantHealthTransport,
+    VectorHealthService,
 )
 from kb.identity.repository import DEFAULT_TENANT
 from kb.indexing.document_admin import DocumentAdminService
@@ -262,6 +273,22 @@ def build_admin_app_from_env(
         traces=TraceQueryService(PostgresTraceStore(resolved_dsn)),
         deletion=DeletionObservabilityService(
             PostgresDeletionObservabilityRepository(resolved_dsn)
+        ),
+        operations=OperationsDashboardService(
+            PostgresOperationsDashboardRepository(resolved_dsn),
+            gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
+        ),
+        slo=SloService(
+            PostgresObservabilityRepository(resolved_dsn), settings=settings_store
+        ),
+        vector_health=VectorHealthService(
+            QdrantVectorHealthProbe(
+                UrllibQdrantHealthTransport(
+                    env.get("KB_QDRANT_URL") or "http://localhost:6333"
+                )
+            )
+            if env.get("KB_VECTOR_STORE", "").strip().lower() == "qdrant"
+            else MemoryVectorHealthProbe()
         ),
     )
 

@@ -74,6 +74,9 @@ async def test_compose_admin_apps_routes_by_path_with_takedown_precedence():
             "filing": _marker("filing"),
             "traces": _marker("traces"),
             "deletion": _marker("deletion"),
+            "operations": _marker("operations"),
+            "slo": _marker("slo"),
+            "vector_health": _marker("vector_health"),
         }
     )
     cases = [
@@ -98,6 +101,9 @@ async def test_compose_admin_apps_routes_by_path_with_takedown_precedence():
         ("/admin/compliance/filing", "filing"),
         ("/admin/traces/trc_1", "traces"),
         ("/admin/deletion/observability", "deletion"),
+        ("/admin/operations/dashboard", "operations"),
+        ("/admin/observability/slo", "slo"),
+        ("/admin/observability/vector-health", "vector_health"),
     ]
     for path, expected in cases:
         status, payload = await _call(app, "GET", path)
