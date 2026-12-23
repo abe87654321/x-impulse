@@ -4,11 +4,11 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02、FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02、FR-04-04~09、FR-04-12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
-> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询扩展 / 诊断面板（FR-04-03/12）尚未实现，不在本文档规格内。
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询扩展（FR-04-03）尚未实现，不在本文档规格内。
 
 ---
 
@@ -90,6 +90,27 @@ def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite
   `rewritten_text` 默认保持 NULL（FR-12-16），审计仍用原问题哈希。
 - **边界**：服务端不保留会话原文；要实现服务端会话记忆需先有显式留存策略（FR-12-16 的
   "客户显式开启留存"机制尚未实现）。
+
+---
+
+## 1·7. 检索诊断 / Retrieval Diagnostics（FR-04-12）
+
+实现：`kb/retrieval/diagnostics.py`；`Retriever.retrieve_with_trace` /
+`HybridRetrievalService.retrieve_with_trace` 在一次检索中收集 `RetrievalTrace`，
+`diagnose_retrieval(service, ctx, question, *, now, history=(), k=None)` 把查询理解/改写与
+检索各段拼成可回放的 JSON 结构。
+
+- **Trace 内容**（`RetrievalTrace`）：`query`（实际检索用的改写后查询）、`cache_hit`、
+  `fusion`（strategy / bm25_weight / vector_weight）、`bm25` 与 `vector` 两路召回明细
+  （chunk_id / doc_id / score）、`fused`（融合后候选与得分）、`revalidation_rejected`
+  （二次校验拒绝**计数**）、`rerank`（enabled + before/after 排序 chunk_id）、`results`。
+- **安全**：Trace 只含召回阶段已按权限过滤的候选；二次校验被拒的候选只计数、**不暴露 ID**；
+  不记录 chunk 正文与问题原文（原文只在接口响应当次返回，不落库）。
+- **接口**：`POST /v1/retrieval/diagnostics`（需 `x-principal-id`；body 同 `/v1/ask`，
+  可带可选 `history: string[]`）。返回 `{"query": {...理解/改写...}, "retrieval": {...trace...}}`。
+  未注入检索服务时返回 503 `diagnostics_unavailable`。
+  装配：`create_app(service, retrieval=...)`；`build_app_from_env(answers, retrieval=...)`。
+- **缓存命中时**：`cache_hit=true`，两路明细为空（未重新召回），`fused` 为缓存候选。
 
 ---
 
@@ -252,11 +273,12 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **查询扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-03/10/11/12/13）
-  尚未实现，不在本文档规格内。
+- **查询扩展/时效加权/权威度加权/在线调优**（FR-04-03/10/11/13）尚未实现，不在本文档规格内。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。
+- 检索诊断交付的是 JSON 数据面（可回放完整链路）；可视化前端面板 UI 不在当前无前端资产的
+  HTTP 层内，由调用方用该接口渲染。
 
 ---
 

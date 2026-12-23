@@ -21,6 +21,7 @@ from kb.identity.permissions import (
     evaluate,
 )
 from kb.retrieval.cache import InMemoryQueryCache, QueryCache, make_cache_key
+from kb.retrieval.diagnostics import RetrievalTrace, ScoredHit
 from kb.retrieval.fusion import fuse
 from kb.retrieval.models import (
     ChunkRecord,
@@ -136,6 +137,46 @@ class Retriever:
         k: int | None = None,
         metadata: MetadataFilter | None = None,
     ) -> list[RetrievedChunk]:
+        results, _ = await self._retrieve(
+            ctx,
+            query,
+            tenant_id=tenant_id,
+            k=k,
+            metadata=metadata,
+            collect_trace=False,
+        )
+        return results
+
+    async def retrieve_with_trace(
+        self,
+        ctx: DelegationContext,
+        query: str,
+        *,
+        tenant_id: str,
+        k: int | None = None,
+        metadata: MetadataFilter | None = None,
+    ) -> tuple[list[RetrievedChunk], RetrievalTrace]:
+        results, trace = await self._retrieve(
+            ctx,
+            query,
+            tenant_id=tenant_id,
+            k=k,
+            metadata=metadata,
+            collect_trace=True,
+        )
+        assert trace is not None
+        return results, trace
+
+    async def _retrieve(
+        self,
+        ctx: DelegationContext,
+        query: str,
+        *,
+        tenant_id: str,
+        k: int | None,
+        metadata: MetadataFilter | None,
+        collect_trace: bool,
+    ) -> tuple[list[RetrievedChunk], RetrievalTrace | None]:
         cfg = self._config
         top_k = cfg.top_k if k is None else k
         if top_k <= 0:
@@ -145,7 +186,18 @@ class Retriever:
         memberships = await self._permissions.memberships(ctx)
         allowed_docs = await self._permissions.allowed_doc_ids(ctx, memberships)
         if not allowed_docs:
-            return []
+            if collect_trace:
+                return [], _trace(
+                    query,
+                    cfg,
+                    cache_hit=False,
+                    recall=None,
+                    candidates=(),
+                    rejected=0,
+                    approved=(),
+                    final=(),
+                )
+            return [], None
 
         flt = RecallFilter(
             tenant_id=tenant_id,
@@ -160,28 +212,47 @@ class Retriever:
             metadata_signature=flt.metadata.signature(),
         )
         cached = await self._cache.get(tenant_id, key)
+        recall: HybridRecall | None = None
         if cached is not None:
+            cache_hit = True
             candidates = await self._load_cached(cached, flt)
         else:
-            candidates = await self._recall_and_fuse(query, flt, fetch_k)
+            cache_hit = False
+            candidates, recall = await self._recall_and_fuse(query, flt, fetch_k)
             await self._cache.put(tenant_id, key, tuple(c.record.chunk_id for c in candidates))
 
-        approved = await self._revalidate(ctx, candidates, memberships, fetch_k)
+        approved, rejected = await self._revalidate(ctx, candidates, memberships, fetch_k)
         if cfg.rerank_enabled and self._reranker is not None and approved:
-            return await self._reranker.rerank(query, approved, limit=top_k)
-        return approved[:top_k]
+            final = await self._reranker.rerank(query, approved, limit=top_k)
+        else:
+            final = approved[:top_k]
+
+        trace: RetrievalTrace | None = None
+        if collect_trace:
+            trace = _trace(
+                query,
+                cfg,
+                cache_hit=cache_hit,
+                recall=recall,
+                candidates=candidates,
+                rejected=rejected,
+                approved=approved,
+                final=final,
+            )
+        return final, trace
 
     async def _recall_and_fuse(
         self, query: str, flt: RecallFilter, fetch_k: int
-    ) -> list[RetrievedChunk]:
+    ) -> tuple[list[RetrievedChunk], HybridRecall]:
         limit = max(fetch_k * self._config.overfetch, fetch_k)
         recall = await self._backend.search(query, limit=limit, recall_filter=flt)
         fused = fuse(recall, self._config)
-        return [
+        candidates = [
             RetrievedChunk(record=scored.record, score=scored.score)
             for scored in fused
             if scored.score >= self._config.min_score
         ]
+        return candidates, recall
 
     async def _load_cached(
         self, chunk_ids: Sequence[str], flt: RecallFilter
@@ -208,12 +279,58 @@ class Retriever:
         candidates: Sequence[RetrievedChunk],
         memberships: frozenset[str],
         limit: int,
-    ) -> list[RetrievedChunk]:
+    ) -> tuple[list[RetrievedChunk], int]:
         results: list[RetrievedChunk] = []
+        rejected = 0
         for candidate in candidates:
             if not await self._permissions.is_allowed(ctx, candidate.record.doc_id, memberships):
+                rejected += 1
                 continue
             results.append(candidate)
             if len(results) >= limit:
                 break
-        return results
+        return results, rejected
+
+
+def _to_hit(chunk: RetrievedChunk) -> ScoredHit:
+    return ScoredHit(
+        chunk_id=chunk.record.chunk_id,
+        doc_id=chunk.record.doc_id,
+        score=chunk.score,
+    )
+
+
+def _trace(
+    query: str,
+    cfg: RetrievalConfig,
+    *,
+    cache_hit: bool,
+    recall: HybridRecall | None,
+    candidates: Sequence[RetrievedChunk],
+    rejected: int,
+    approved: Sequence[RetrievedChunk],
+    final: Sequence[RetrievedChunk],
+) -> RetrievalTrace:
+    return RetrievalTrace(
+        query=query,
+        cache_hit=cache_hit,
+        fusion=cfg.fusion,
+        bm25_weight=cfg.bm25_weight,
+        vector_weight=cfg.vector_weight,
+        bm25=tuple(
+            ScoredHit(hit.record.chunk_id, hit.record.doc_id, hit.score) for hit in recall.bm25
+        )
+        if recall is not None
+        else (),
+        vector=tuple(
+            ScoredHit(hit.record.chunk_id, hit.record.doc_id, hit.score) for hit in recall.vector
+        )
+        if recall is not None
+        else (),
+        fused=tuple(_to_hit(item) for item in candidates),
+        revalidation_rejected=rejected,
+        rerank_enabled=cfg.rerank_enabled,
+        rerank_before=tuple(item.record.chunk_id for item in approved),
+        rerank_after=tuple(item.record.chunk_id for item in final),
+        results=tuple(_to_hit(item) for item in final),
+    )

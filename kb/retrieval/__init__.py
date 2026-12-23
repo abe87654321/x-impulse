@@ -7,6 +7,12 @@ from kb.retrieval.cache import (
     build_query_cache_from_env,
     make_cache_key,
 )
+from kb.retrieval.diagnostics import (
+    RetrievalTrace,
+    RetrievalTraced,
+    ScoredHit,
+    diagnose_retrieval,
+)
 from kb.retrieval.evaluation import (
     EvaluationCase,
     RerankDecision,
@@ -87,6 +93,10 @@ __all__ = [
     "RerankConfigError",
     "RerankDecision",
     "Reranker",
+    "RetrievalTrace",
+    "RetrievalTraced",
+    "ScoredHit",
+    "diagnose_retrieval",
     "RecallBackend",
     "RecallFilter",
     "RetrievalBaseline",

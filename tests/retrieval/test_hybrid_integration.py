@@ -223,9 +223,7 @@ def test_assembled_service_returns_diagnostic_trace():
         assert trace.bm25 and trace.bm25[0].chunk_id == results[0].record.chunk_id
         assert trace.fused
         assert trace.rerank_enabled is False
-        assert [hit.chunk_id for hit in trace.results] == [
-            item.record.chunk_id for item in results
-        ]
+        assert [hit.chunk_id for hit in trace.results] == [item.record.chunk_id for item in results]
     finally:
         db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
         _cleanup()

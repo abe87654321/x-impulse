@@ -131,9 +131,13 @@ def build_app_from_env(
     answers: AnswerService,
     *,
     dsn: str | None = None,
+    retrieval: HybridRetrievalService | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> ASGIApp:
-    return create_app(build_chat_service_from_env(answers, dsn=dsn, environ=environ))
+    return create_app(
+        build_chat_service_from_env(answers, dsn=dsn, environ=environ),
+        retrieval=retrieval,
+    )
 
 
 def build_document_erasure_service_from_env(

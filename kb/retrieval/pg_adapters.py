@@ -23,6 +23,7 @@ from kb.indexing.embedding import Embedder
 from kb.indexing.vector_store import VectorStore
 from kb.retrieval.bm25 import rank as bm25_rank
 from kb.retrieval.cache import InMemoryQueryCache
+from kb.retrieval.diagnostics import RetrievalTrace
 from kb.retrieval.models import (
     ChunkRecord,
     HybridRecall,
@@ -302,6 +303,11 @@ class HybridRetrievalService:
         self, ctx: DelegationContext, query: str, *, k: int | None = None
     ) -> list[RetrievedChunk]:
         return await self._retriever.retrieve(ctx, query, tenant_id=self._tenant_id, k=k)
+
+    async def retrieve_with_trace(
+        self, ctx: DelegationContext, query: str, *, k: int | None = None
+    ) -> tuple[list[RetrievedChunk], RetrievalTrace]:
+        return await self._retriever.retrieve_with_trace(ctx, query, tenant_id=self._tenant_id, k=k)
 
 
 def _metadata_allows(metadata: MetadataFilter, record: ChunkRecord) -> bool:

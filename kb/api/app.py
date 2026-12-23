@@ -17,13 +17,14 @@ from typing import Any
 from kb.api.chat_service import ChatService, ChatStreamEvent
 from kb.governance.rate_limit import RateLimited
 from kb.identity.permissions import FULL_SCOPE, DelegationContext, Principal
+from kb.retrieval.diagnostics import RetrievalTraced, diagnose_retrieval
 
 Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[dict[str, Any], Receive, Send], Awaitable[None]]
 
 
-def create_app(service: ChatService) -> ASGIApp:
+def create_app(service: ChatService, *, retrieval: RetrievalTraced | None = None) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
@@ -40,6 +41,10 @@ def create_app(service: ChatService) -> ASGIApp:
 
         if method == "POST" and path == "/v1/ask/stream":
             await _handle_ask_stream(service, scope, receive, send)
+            return
+
+        if method == "POST" and path == "/v1/retrieval/diagnostics":
+            await _handle_retrieval_diagnostics(retrieval, scope, receive, send)
             return
 
         await _json(send, 404, {"error": "not_found"})
@@ -142,6 +147,34 @@ async def _handle_ask_stream(
     finally:
         await stream.aclose()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _handle_retrieval_diagnostics(
+    retrieval: RetrievalTraced | None,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+) -> None:
+    request = await _read_request(receive, scope)
+    if request is None:
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    principal_id, _tenant_id, question, channel, _session_id, history = request
+    if not principal_id:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if retrieval is None:
+        await _json(send, 503, {"error": "diagnostics_unavailable"})
+        return
+    ctx = _context(principal_id, channel)
+    try:
+        payload = await diagnose_retrieval(
+            retrieval, ctx, question, now=datetime.now(UTC), history=history
+        )
+    except Exception:  # noqa: BLE001
+        await _json(send, 500, {"error": "internal_error"})
+        return
+    await _json(send, 200, payload)
 
 
 def _context(principal_id: str, channel: str) -> DelegationContext:

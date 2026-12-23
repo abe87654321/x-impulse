@@ -45,9 +45,7 @@ class _TracedService:
         self._tenant_id = tenant_id
 
     async def retrieve_with_trace(self, ctx, query, *, k=None):  # noqa: ANN001, ANN201
-        return await self._retriever.retrieve_with_trace(
-            ctx, query, tenant_id=self._tenant_id, k=k
-        )
+        return await self._retriever.retrieve_with_trace(ctx, query, tenant_id=self._tenant_id, k=k)
 
 
 async def test_trace_captures_legs_fusion_revalidation_and_cache():
@@ -98,9 +96,7 @@ async def test_trace_captures_legs_fusion_revalidation_and_cache():
 
 async def test_trace_exposes_rerank_before_and_after_order():
     records = [make_record("c_a"), make_record("c_b"), make_record("c_c")]
-    perms = MapPermissions(
-        {"alice": frozenset({f"doc_{c}" for c in ("c_a", "c_b", "c_c")})}
-    )
+    perms = MapPermissions({"alice": frozenset({f"doc_{c}" for c in ("c_a", "c_b", "c_c")})})
     retriever = _retriever(
         records,
         perms,
