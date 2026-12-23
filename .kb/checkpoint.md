@@ -2,83 +2,47 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:57:49+00:00 |
-| HEAD | `1526adc340c3`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
-| 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`416 passed, 2 skipped, 42 deselected`（1.01s，无需数据库） |
-| 集成测试 | 实跑：`42 passed, 418 deselected`（25.31s，`make up` 后） |
+| 保存时间 | 2026-12-23T11:29:53+00:00 |
+| HEAD | `f3e4f7795312`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 工作区 | 干净 |
+| 单元测试 | 实跑：`437 passed, 2 skipped, 46 deselected`（1.28s，无需数据库） |
+| 集成测试 | 实跑：`46 passed, 439 deselected`（27.03s，`make up` 后；已应用迁移 0004） |
 
 ## 1. 手头这一步
 
-- **FR-08-04 术语表管理**（GREEN 8152a68）：`retrieval.term_glossary` 持久化于
-  `service_settings`（`RetrievalSettingsService.glossary_for`），管理 API 可维护；
-  `ChatService(retrieval_settings=...)` 每请求读取，修改即时生效。
-- **FR-12-16 显式留存开关 + FR-05-10 服务端会话记忆**（GREEN 30b244c）：
-  `KB_RETAIN_RAW_QUESTIONS=true` 时落 `raw_text`/`rewritten_text` 并自动加载最近 10 轮历史；
-  默认关闭；审计 query payload 记 `raw_retained`。
-- **FR-08-11 灰度发布 + 可视化配置页**（GREEN b752cc8）：
-  `RetrievalSettingsService.update(..., rollout_percent=1..99)` 写入 `retrieval.staged`；
-  `config_for`/`glossary_for` 按 `sha256(tenant\x00cohort_key)%100 < percent` 分桶
-  （`HybridRetrievalService`/`ChatService` 传 `ctx.principal.id`，无主体不进灰度）；
-  `promote`/`discard`；`SettingsStore` 增加 `delete`；管理 API 增加 GET 返回 `staged`、
-  PUT `rollout_percent`、POST `promote`/`discard`、`GET /admin/settings/retrieval/ui` 单页 HTML
-  （参数 + 术语表 + 灰度操作）。TD-04 同步 §2·5。
-- **FR-04-12 诊断可视化面板 UI**（GREEN 50612a8）：`GET /v1/retrieval/diagnostics/ui` 单页 HTML，
-  输入 principal/channel/tenant/问题/历史后调用诊断接口，渲染查询理解/改写、两路召回明细与得分、
-  融合候选、拒绝计数、重排前后顺序与最终结果。TD-04 §1·7/§7 同步。
-- **FR-12-16 管理面留存开关 + 独立审计**（GREEN 4d786d1）：
-  `kb/governance/privacy_settings.py::PrivacySettingsService`（`privacy.retain_raw_questions` 存
-  `service_settings`，默认关；未设置时回退环境变量）+ `kb/api/admin_privacy.py`
-  `GET/PUT /admin/settings/privacy`（角色鉴权、agent 禁止 PUT）；开启/关闭动作写独立审计事件
-  `category=admin` / `action=retain_raw_questions_enabled|disabled`（仅状态变化时）；
-  `ChatService(privacy_settings=...)` 每请求按租户读取，`build_chat_service_from_env` 已注入。
-  TD-04 §1·6/§7 同步。
-- **FR-08-11 生成参数在线配置**（GREEN f2ae588）：
-  `kb/generation/params.py`（`GenerationParams(temperature, max_tokens)` + ContextVar 作用域）；
-  `RetrievalSettingsService` 新增 `generation.temperature`（0..2）/`generation.max_tokens`（正整数）
-  与 `generation_params_for(tenant, cohort_key=...)`（复用灰度分桶）；
-  `ChatService.ask/ask_stream` 每请求解析并用作用域包裹生成调用（含流式）；
-  `OpenAICompatibleGenerator` 写 payload（默认仍 temperature=0 且不传 max_tokens）；
-  配置页新增 temperature/max_tokens 输入。TD-04 §2·5 同步。
-- **FR-08-01 知识源管理**（GREEN f098fa3）：
-  `kb/ingestion/source_registry.py::PostgresSourceRegistry`（create/list/get/update/delete；
-  校验 source_type/sync_policy/audience/trust_tier/sync_interval_sec；默认 audience=internal_only；
-  重复 ID 抛 `SourceAlreadyExistsError`；有文档时删除抛 `SourceInUseError` 因外键 RESTRICT）；
-  `kb/api/admin_sources.py` `create_admin_sources_app`：`GET/POST /admin/sources`、
-  `GET/PUT/DELETE /admin/sources/{id}`（knowledge_admin/system_admin 可写，security_auditor 等可读，
-  agent 写操作 403，404/409/400 状态码映射）。
-- **FR-08-02/08-03 文档管理浏览与一键屏蔽**（GREEN 0e0aca3）：
-  `kb/indexing/document_admin.py::DocumentAdminService`（list_documents 支持 source_id/status/分页、
-  get_document 含 chunks 解析结果、takedown_document/takedown_source：置 `status='taken_down'` +
-  删除向量库文档 + 按 chunk_id 失效检索缓存；不存在抛 `DocumentNotFoundError`）；
-  `kb/api/admin_documents.py`：`GET /admin/documents`、`GET /admin/documents/{id}`、
-  `POST /admin/documents/{id}/takedown`、`POST /admin/sources/{source_id}/takedown`
-  （角色与 agent 限制同上）；`HybridRecallBackend._vector` 补 `status == 'indexed'` 过滤。
-  FR-08-02 的“单篇重跑”暂未实现（重跑需重新从连接器拉取文档，见剩余候选）。
-- 新增面向人的进度总览 `docs/progress.md`（并登记到 `SETUP.md` 文档清单）；交接/决策仍分别以
-  `.kb/checkpoint.md` / `.kb/decisions.md` 为准。
-- **FR-08-05 敏感词管理 + FR-05-14 敏感内容管控**（GREEN 683b665）：
-  `kb/generation/content_policy.py`（`ContentRule` + `apply_content_policy` /
-  `apply_sentence_policy`：redact 替换为 `***`、refuse 拒答且清引用、alert 保留并记录命中，大小写不敏感）；
-  `kb/governance/content_safety.py::ContentSafetyService`（`content_safety.rules` 设置持久化、校验、角色鉴权）；
-  `kb/api/admin_content_safety.py` `GET/PUT /admin/settings/content-safety`（agent PUT 403）；
-  `ChatService` 每请求读取规则并应用于 `ask`（整段）与 `ask_stream`（逐句，拒答命中中断并落拒答答案），
-  审计 answer payload 记 `sensitive_hits`；`build_chat_service_from_env` 注入。
+- **本轮完成 FR-08 管理运营闭环六项**（均已提交，单测 + 集成全绿）：
+  - **FR-08-02 单篇重跑**（da4a4bd）：`kb/indexing/document_rerun.py::DocumentRerunner`
+    （连接器按 external_id 重新定位文档 + `IndexingPipeline.index_ref(force=True)` 强制重切分）；
+    `DocumentAdminService.rerun_document` 先取旧 chunk_id，重跑成功后失效检索缓存并返回
+    `DocumentRerunResult`；API `POST /admin/documents/{doc_id}/rerun`（502 rerun_failed / 503 rerun_unavailable / 404）。
+  - **FR-08-07 反馈处理**（0e7f453）：迁移 `migrations/0004_feedback_workflow.sql` 为 `feedback`
+    增加 `assigned_to/resolution_note/updated_at`；`kb/governance/feedback.py`（提交、查看、
+    分配专家、resolve/wontfix 状态机、非法迁移 409、审计 category=admin）；
+    `POST /v1/feedback` 提交；`kb/api/admin_feedback.py` 管理接口（expert 可处理，agent 写 403）。
+  - **FR-08-10 用量分析看板**（5f3bcfe）：`kb/governance/usage_analytics.py`（Postgres SQL 聚合；
+    维度 day/department/scenario(=channel)/intent；部门取引用文档 department，无引用归 unknown；
+    指标：提问量、活跃用户、解决率、拒答、点赞/点踩、专家咨询量、平均耗时）；
+    `GET /admin/usage` + `/admin/usage/ui`。
+  - **FR-08-12 系统监控**（6511998）：`kb/governance/system_monitor.py`（DB ping、
+    运行/失败同步数、待处理擦除 scope、error 知识源、CPU loadavg、nvidia-smi GPU 探测探测不到显式
+    unavailable、响应耗时 avg/p95 含 ttft）；`GET /admin/monitor?window_minutes=`。
+  - **FR-08-06 精选问答管理**（9fbf6ff）：`kb/governance/curated_qa.py`（新建 needs_review →
+    审核 active/retired；内容变更退回 needs_review；effective_until 失效过滤；match 命中查询）；
+    `kb/api/admin_curated_qa.py` CRUD + `/review`。
+  - **FR-08-08 知识盲区报告**（81f3ba3）：`kb/governance/knowledge_gaps.py`（最新答案为拒答或无答案
+    的提问按 text_hash 聚合，min_count/limit/时间范围过滤；原文未留存则 sample_question=null）；
+    `GET /admin/knowledge-gaps`。
+- 最新提交 f3e4f77 补齐新增文件 ruff 与 `docs/progress.md`。
+- 已推送至 `origin/master` 的历史止于 ead3985；本轮 6 个 feat 提交与 ck-save 仍在本地（未 push）。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| T-1 主体删除整篇删除 `raw_object` | 会连带删除同一原文中其他主体的合法内容；按主体重写 PDF/Office 未实现，故主体级 raw 继续 SKIPPED（A-29） |
-| 在 `raw_store.py` 顶层 import `kb.compliance.backup_s3` | 触发 `indexing.deletion → raw_store → compliance.__init__ → erasure` 循环导入；改为 TYPE_CHECKING + 函数内延迟导入 |
-| 无设置时用 `BackupPolicy` 推荐默认值构造轮转 | 会把「推荐默认」当成「已接入」，删除证明误报 LOGICAL_DONE；改为必须显式配置 `backup_system`（A-35） |
-| S3 `delete_prefix` 只做普通 DeleteObjects | 版本控制与 Object Lock 会让删除假成功；改为版本删除 + Object Lock 拒绝 + 中止 multipart（A-33） |
-| 保留期清除放在进程内 sleep 轮询 | 违反连接器/调度器职责划分；改为外部调度器调用的 `kb.retention` CLI（A-32） |
-| 诊断 trace 输出二次校验被拒的 chunk_id/doc_id | 被拒候选属于无权内容，暴露 ID 会泄露其存在；改为只输出拒绝计数 |
-| 调参只改内存配置或缓存键不含检索配置 | 多副本/缓存命中下不会即时生效；改为 `service_settings` 持久化 + 每请求读取 + `cache_signature` 进缓存键 |
-| `retrieval_settings` 顶层 import 到 `kb.retrieval.models` 与 pg_adapters 互导 | `kb/retrieval/__init__` 触发循环导入；pg_adapters 改为 TYPE_CHECKING 延迟导入 |
-| 默认落问题原文以支持多轮改写 | 违反 FR-12-16 默认不留存；改为显式 `KB_RETAIN_RAW_QUESTIONS=true` 开关，默认仅用调用方 `history` |
-| 灰度发布直接改生效值或随机采样（不稳定） | 同一主体在灰度期间行为会抖动；改为按 `sha256(tenant+principal)%100` 稳定分桶 + `retrieval.staged` 暂存、promote/discard |
+| 单篇重跑复用普通 `index_ref` 的"内容未变跳过" | 重跑语义要求强制重新切分索引；已加 `force=True` 参数，同步路径保持默认跳过 |
+| 重跑/反馈/精选问答用独立进程内状态 | 服务需无状态、多副本共享；全部落 PostgreSQL（或注入 repository 以便单测） |
+| 反馈处理直接改表不改 schema | 原表缺 assigned_to/resolution_note/updated_at；按 AGENTS 用迁移 0004 追加而非改 schema.sql |
+| 系统监控 GPU 不可用时返回 0% | 会伪造指标；改为 `{"available": false, "reason": ...}` 显式声明 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35 的结论在 `.kb/decisions.md`。）
 
@@ -94,22 +58,20 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（1526adc + 本 ck-save；git push* 为 ask）
+# 1. 如需同步远程（含本轮 7 个提交）
 git push origin master
+
+# 2. 可选下一步：统一管理面 ASGI 入口（把各 create_*_app 组合到同一路由）
+.venv/bin/pytest -m "not integration" -q
 ```
 
-- 剩余候选（需先与用户确认）：
-  1. FR-08 管理后台其余项：FR-08-02 的“单篇重跑”、FR-08-07 反馈处理、FR-08-10 用量分析看板、
-     FR-08-12 系统监控、FR-08-06 精选问答管理、FR-08-08 知识盲区报告。
-  2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
-  3. 其他 FR 模块缺口——按用户优先级选择。
+- 剩余候选：管理面统一入口；FR-08-09 冲突检测报告（P2）；精选问答接入问答主链路
+  （当前只有管理与 `CuratedQaService.match` 查询接口，未在 `ChatService.ask` 中优先命中）；
+  FR-04-17 真实基线测量受 Q-16 阻塞。
+- 管理面各 `create_*_app`（sources/documents/retrieval/content_safety/privacy/
+  feedback/curated_qa/usage/monitor/gaps）尚未统一挂载；本轮新增接口均为独立 ASGI app。
 
 ## 5. 本次会话未解决的疑问
 
-- `mypy kb/retrieval/pg_adapters.py` 报既有错误：`kb.retrieval.retriever` 未显式导出 `QueryCache`（非本次引入）。
-- `ruff check .` 有 3 条既有的 import 排序错误（`tests/contract/helpers.py`、`tests/contract/test_connector.py`、
-  `tests/permission/test_vectors.py`），均非本次改动文件。
-- 本机未装 `psql` 客户端，`make schema-check` 会在宿主 shell 失败；用
-  `docker exec x-impulse-postgres-1 psql -U kb -d kb -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"`
-  验证得 31，与 TD-01 一致。
-- `mypy kb/retrieval/retriever.py` 有 2 条既有 rerank 类型错误（非最近一轮引入），改动该文件前决定是否一并修。
+- 迁移 0004 已在本机 `docker compose` 的 postgres 上执行；其他环境需 `make migrate` 或手动应用。
+- `mypy` 尚未对新增文件跑全量；`ruff check` 已对全部新增/改动文件通过。
