@@ -2,11 +2,11 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:54:19+00:00 |
-| HEAD | `0e0aca396faf`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:56:56+00:00 |
+| HEAD | `683b665ded0b`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`409 passed, 2 skipped, 41 deselected`（1.38s，无需数据库） |
-| 集成测试 | 实跑：`41 passed, 411 deselected`（27.03s，`make up` 后） |
+| 单元测试 | 实跑：`416 passed, 2 skipped, 42 deselected`（1.01s，无需数据库） |
+| 集成测试 | 实跑：`42 passed, 418 deselected`（25.31s，`make up` 后） |
 
 ## 1. 手头这一步
 
@@ -55,6 +55,13 @@
   `POST /admin/documents/{id}/takedown`、`POST /admin/sources/{source_id}/takedown`
   （角色与 agent 限制同上）；`HybridRecallBackend._vector` 补 `status == 'indexed'` 过滤。
   FR-08-02 的“单篇重跑”暂未实现（重跑需重新从连接器拉取文档，见剩余候选）。
+- **FR-08-05 敏感词管理 + FR-05-14 敏感内容管控**（GREEN 683b665）：
+  `kb/generation/content_policy.py`（`ContentRule` + `apply_content_policy` /
+  `apply_sentence_policy`：redact 替换为 `***`、refuse 拒答且清引用、alert 保留并记录命中，大小写不敏感）；
+  `kb/governance/content_safety.py::ContentSafetyService`（`content_safety.rules` 设置持久化、校验、角色鉴权）；
+  `kb/api/admin_content_safety.py` `GET/PUT /admin/settings/content-safety`（agent PUT 403）；
+  `ChatService` 每请求读取规则并应用于 `ask`（整段）与 `ask_stream`（逐句，拒答命中中断并落拒答答案），
+  审计 answer payload 记 `sensitive_hits`；`build_chat_service_from_env` 注入。
 
 ## 2. 试过并否决的
 
@@ -85,13 +92,13 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（0e0aca3 + 本 ck-save；git push* 为 ask）
+# 1. 推送（683b665 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
 - 剩余候选（需先与用户确认）：
-  1. FR-08 管理后台其余 P0/P1 项：FR-08-02 的“单篇重跑”、FR-08-05 敏感词管理、FR-08-07 反馈处理、
-     FR-08-10 用量分析看板、FR-08-12 系统监控、FR-08-06 精选问答管理、FR-08-08 知识盲区报告。
+  1. FR-08 管理后台其余项：FR-08-02 的“单篇重跑”、FR-08-07 反馈处理、FR-08-10 用量分析看板、
+     FR-08-12 系统监控、FR-08-06 精选问答管理、FR-08-08 知识盲区报告。
   2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
   3. 其他 FR 模块缺口——按用户优先级选择。
 
