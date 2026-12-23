@@ -559,9 +559,7 @@ def test_chat_applies_content_safety_policy_and_audits_hits():
         service = ChatService(
             _SensitiveAnswers(), audit=PostgresAuditStore(), content_safety=settings
         )
-        result = asyncio.run(
-            service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive")
-        )
+        result = asyncio.run(service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive"))
         assert result.answer.text == "***密码是 123。"
         assert result.answer.refused is False
 
@@ -573,9 +571,7 @@ def test_chat_applies_content_safety_policy_and_audits_hits():
                 updated_by="admin",
             )
         )
-        refused = asyncio.run(
-            service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive")
-        )
+        refused = asyncio.run(service.ask(_ctx(), TENANT, "问题", session_id="sess_sensitive"))
         assert refused.answer.refused is True
         assert refused.answer.refusal_reason == "sensitive_content"
         assert refused.answer.citations == ()

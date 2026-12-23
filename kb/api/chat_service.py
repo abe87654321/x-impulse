@@ -26,6 +26,11 @@ from kb.compliance.subject_index import SubjectIndexer
 from kb.database import dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.generation.citations import DEFAULT_REFUSAL, Answer, BoundSentence, Citation
+from kb.generation.content_policy import (
+    ContentRule,
+    apply_content_policy,
+    apply_sentence_policy,
+)
 from kb.generation.params import (
     GenerationParams,
     reset_generation_params,
@@ -40,6 +45,7 @@ from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
 
 if TYPE_CHECKING:
+    from kb.governance.content_safety import ContentSafetyService
     from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
 
@@ -130,6 +136,7 @@ class ChatService:
         retrieval_settings: RetrievalSettingsService | None = None,
         retain_raw_questions: bool = False,
         privacy_settings: PrivacySettingsService | None = None,
+        content_safety: ContentSafetyService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -144,6 +151,12 @@ class ChatService:
         self._retrieval_settings = retrieval_settings
         self._retain_raw_questions = retain_raw_questions
         self._privacy_settings = privacy_settings
+        self._content_safety = content_safety
+
+    async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
+        if self._content_safety is None:
+            return ()
+        return await self._content_safety.rules_for(tenant_id)
 
     async def _resolve_generation_params(
         self, ctx: DelegationContext, tenant_id: str
@@ -234,11 +247,11 @@ class ChatService:
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
-        await self._persist_answer(
-            tenant_id, query_id, answer_id, result.answer, latency_ms, ttft_ms=None
-        )
-        await self._index_answer(tenant_id, answer_id, result.answer)
-        self._record_usage(ctx, tenant_id, result.answer)
+        rules = await self._resolve_content_rules(tenant_id)
+        answer, sensitive_hits = apply_content_policy(result.answer, rules)
+        await self._persist_answer(tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None)
+        await self._index_answer(tenant_id, answer_id, answer)
+        self._record_usage(ctx, tenant_id, answer)
         await self._audit_events(
             ctx,
             tenant_id,
@@ -246,12 +259,11 @@ class ChatService:
             session,
             query_id,
             answer_id,
-            result.answer,
+            answer,
             raw_retained=retain,
+            sensitive_hits=sensitive_hits,
         )
-        return ChatResult(
-            session_id=session, query_id=query_id, answer_id=answer_id, answer=result.answer
-        )
+        return ChatResult(session_id=session, query_id=query_id, answer_id=answer_id, answer=answer)
 
     async def ask_stream(
         self,
@@ -297,6 +309,7 @@ class ChatService:
         )
 
         generation = await self._resolve_generation_params(ctx, tenant_id)
+        rules = await self._resolve_content_rules(tenant_id)
         token = set_generation_params(generation)
         try:
             prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
@@ -309,22 +322,31 @@ class ChatService:
             sentences: list[BoundSentence] = []
             citations: list[Citation] = []
             refusal_text: str | None = None
+            refusal_hit = False
+            sensitive_hits: list[str] = []
 
             try:
                 async for event in prepared.events:
                     if event.kind == "sentence":
+                        adjusted, sentence_refused, hits = apply_sentence_policy(event.text, rules)
+                        sensitive_hits.extend(hits)
+                        if sentence_refused:
+                            refusal_hit = True
+                            refusal_text = adjusted
+                            yield ChatStreamEvent(kind="refusal", text=adjusted)
+                            break
                         if ttft_ms is None:
                             ttft_ms = int((time.monotonic() - started) * 1000)
                         bound = BoundSentence(
                             sentence_index=event.sentence_index or 0,
-                            text=event.text,
+                            text=adjusted,
                             citations=event.citations,
                         )
                         sentences.append(bound)
                         citations.extend(event.citations)
                         yield ChatStreamEvent(
                             kind="sentence",
-                            text=event.text,
+                            text=adjusted,
                             sentence_index=event.sentence_index,
                             citations=event.citations,
                         )
@@ -335,12 +357,21 @@ class ChatService:
                 yield ChatStreamEvent(kind="error", error=str(exc) or "generation_failed")
                 return
 
-            answer = _assemble_stream_answer(
-                prepared_evidence=bool(prepared.evidence),
-                sentences=sentences,
-                citations=citations,
-                refusal_text=refusal_text,
-            )
+            if refusal_hit:
+                answer = Answer(
+                    text=refusal_text or DEFAULT_REFUSAL,
+                    sentences=(),
+                    citations=(),
+                    refused=True,
+                    refusal_reason="sensitive_content",
+                )
+            else:
+                answer = _assemble_stream_answer(
+                    prepared_evidence=bool(prepared.evidence),
+                    sentences=sentences,
+                    citations=citations,
+                    refusal_text=refusal_text,
+                )
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
                 tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=ttft_ms
@@ -356,6 +387,7 @@ class ChatService:
                 answer_id,
                 answer,
                 raw_retained=retain,
+                sensitive_hits=tuple(dict.fromkeys(sensitive_hits)),
             )
             yield ChatStreamEvent(
                 kind="done",
@@ -495,6 +527,7 @@ class ChatService:
         answer: Answer,
         *,
         raw_retained: bool = False,
+        sensitive_hits: Sequence[str] = (),
     ) -> None:
         if self._audit is None:
             return
@@ -534,6 +567,7 @@ class ChatService:
                     "query_id": query_id,
                     "refused": answer.refused,
                     "citation_count": len(answer.citations),
+                    "sensitive_hits": list(sensitive_hits),
                 },
             ),
             now=datetime.now(UTC),

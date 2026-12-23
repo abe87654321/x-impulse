@@ -26,6 +26,7 @@ from kb.compliance.restriction import RestrictionService
 from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
+from kb.governance.content_safety import ContentSafetyService
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
@@ -135,6 +136,7 @@ def build_chat_service_from_env(
         retrieval_settings=RetrievalSettingsService(settings_store),
         retain_raw_questions=retain_raw_questions_from_env(env),
         privacy_settings=PrivacySettingsService(settings_store, audit=audit_store),
+        content_safety=ContentSafetyService(settings_store),
     )
 
 

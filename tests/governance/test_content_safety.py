@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from kb.generation.content_policy import ContentRule
 from kb.governance.content_safety import (
     ContentSafetyError,
     ContentSafetyService,
@@ -14,7 +15,6 @@ from kb.governance.settings_service import (
     SettingsWriteDenied,
 )
 from kb.governance.settings_store import InMemorySettingsStore
-from kb.generation.content_policy import ContentRule
 
 
 async def test_content_safety_rules_default_empty_and_require_admin() -> None:

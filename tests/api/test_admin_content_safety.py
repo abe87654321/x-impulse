@@ -42,9 +42,7 @@ def _headers(**extra: str) -> dict[str, str]:
 async def test_content_safety_api_round_trip_and_guards():
     service = ContentSafetyService(InMemorySettingsStore())
     app = create_admin_content_safety_app(service)
-    body = json.dumps(
-        {"rules": [{"word": "机密", "strategy": "redact"}]}
-    ).encode()
+    body = json.dumps({"rules": [{"word": "机密", "strategy": "redact"}]}).encode()
 
     status, _ = await _call(app, "GET", "/admin/settings/content-safety")
     assert status == 401
@@ -55,9 +53,7 @@ async def test_content_safety_api_round_trip_and_guards():
     assert status == 200
     assert payload["rules"] == [{"word": "机密", "strategy": "redact"}]
 
-    status, payload = await _call(
-        app, "GET", "/admin/settings/content-safety", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/settings/content-safety", headers=_headers())
     assert status == 200
     assert payload["rules"] == [{"word": "机密", "strategy": "redact"}]
 

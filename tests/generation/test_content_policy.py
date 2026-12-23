@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from kb.generation.citations import Answer, BoundSentence, Citation
 from kb.generation.content_policy import (
-    ContentRule,
     SENSITIVE_REFUSAL,
+    ContentRule,
     apply_content_policy,
     apply_sentence_policy,
 )
