@@ -2,11 +2,11 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:45:27+00:00 |
-| HEAD | `f2ae588a6480`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:49:50+00:00 |
+| HEAD | `f098fa34b137`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`405 passed, 2 skipped, 36 deselected`（0.78s，无需数据库） |
-| 集成测试 | 实跑：`36 passed, 407 deselected`（22.03s，`make up` 后） |
+| 单元测试 | 实跑：`407 passed, 2 skipped, 38 deselected`（0.93s，无需数据库） |
+| 集成测试 | 实跑：`38 passed, 409 deselected`（22.10s，`make up` 后） |
 
 ## 1. 手头这一步
 
@@ -40,6 +40,13 @@
   `ChatService.ask/ask_stream` 每请求解析并用作用域包裹生成调用（含流式）；
   `OpenAICompatibleGenerator` 写 payload（默认仍 temperature=0 且不传 max_tokens）；
   配置页新增 temperature/max_tokens 输入。TD-04 §2·5 同步。
+- **FR-08-01 知识源管理**（GREEN f098fa3）：
+  `kb/ingestion/source_registry.py::PostgresSourceRegistry`（create/list/get/update/delete；
+  校验 source_type/sync_policy/audience/trust_tier/sync_interval_sec；默认 audience=internal_only；
+  重复 ID 抛 `SourceAlreadyExistsError`；有文档时删除抛 `SourceInUseError` 因外键 RESTRICT）；
+  `kb/api/admin_sources.py` `create_admin_sources_app`：`GET/POST /admin/sources`、
+  `GET/PUT/DELETE /admin/sources/{id}`（knowledge_admin/system_admin 可写，security_auditor 等可读，
+  agent 写操作 403，404/409/400 状态码映射）。
 
 ## 2. 试过并否决的
 
