@@ -345,11 +345,91 @@ def test_chat_uses_managed_glossary_from_settings():
         )
         answers = _RecordingAnswers()
         service = ChatService(answers, retrieval_settings=settings)
-        asyncio.run(
-            service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary2")
-        )
+        asyncio.run(service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_glossary2"))
 
         assert answers.questions == ["报销标准是什么？ 费用报销"]
+    finally:
+        _cleanup()
+
+
+def test_chat_retention_stores_raw_and_rewritten_text_when_enabled():
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    fixed_now = datetime(2026, 12, 23, 4, 0, tzinfo=UTC)
+    try:
+        answers = _RecordingAnswers()
+        service = ChatService(
+            answers, clock=lambda: fixed_now, retain_raw_questions=True
+        )
+        result = asyncio.run(
+            service.ask(
+                _ctx(), TENANT, "最近30天的报销标准是什么？", session_id="sess_keep"
+            )
+        )
+
+        assert answers.questions == ["2026-11-24~2026-12-23的报销标准是什么？"]
+        query = Database().fetch(
+            "SELECT raw_text, rewritten_text FROM queries WHERE query_id = $1",
+            result.query_id,
+        )[0]
+        assert query["raw_text"] == "最近30天的报销标准是什么？"
+        assert query["rewritten_text"] == "2026-11-24~2026-12-23的报销标准是什么？"
+        logs = Database().fetch(
+            "SELECT payload FROM audit_log WHERE tenant_id = $1 AND category = 'query'",
+            TENANT,
+        )
+        assert '"raw_retained": true' in str(logs[-1]["payload"]).lower()
+    finally:
+        _cleanup()
+
+
+def test_chat_loads_session_history_when_retention_enabled():
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        answers = _RecordingAnswers()
+        service = ChatService(answers, retain_raw_questions=True)
+
+        async def two_turns():
+            await service.ask(
+                _ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_mem"
+            )
+            await asyncio.sleep(0.01)
+            await service.ask(_ctx(), TENANT, "那国际差旅呢", session_id="sess_mem")
+
+        asyncio.run(two_turns())
+
+        assert answers.questions == [
+            "我们的报销标准是什么？",
+            "国际差旅的报销标准是什么",
+        ]
+    finally:
+        _cleanup()
+
+
+def test_chat_does_not_load_history_when_retention_disabled():
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        answers = _RecordingAnswers()
+        service = ChatService(answers)
+
+        async def two_turns():
+            await service.ask(_ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_x")
+            await service.ask(_ctx(), TENANT, "那国际差旅呢", session_id="sess_x")
+
+        asyncio.run(two_turns())
+
+        assert answers.questions == ["我们的报销标准是什么？", "那国际差旅呢"]
     finally:
         _cleanup()
 

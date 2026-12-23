@@ -61,6 +61,19 @@ def test_vector_store_selection():
         build_vector_store_from_env({"KB_VECTOR_STORE": "unknown"})
 
 
+def test_chat_service_retention_flag_is_explicit_from_env():
+    default_service = build_chat_service_from_env(_Answers(), dsn=DSN, environ={})
+    kept_service = build_chat_service_from_env(
+        _Answers(), dsn=DSN, environ={"KB_RETAIN_RAW_QUESTIONS": "true"}
+    )
+    assert default_service._retain_raw_questions is False
+    assert kept_service._retain_raw_questions is True
+    with pytest.raises(ValueError):
+        build_chat_service_from_env(
+            _Answers(), dsn=DSN, environ={"KB_RETAIN_RAW_QUESTIONS": "maybe"}
+        )
+
+
 def test_chat_service_and_app_are_wired():
     service = build_chat_service_from_env(
         _Answers(),

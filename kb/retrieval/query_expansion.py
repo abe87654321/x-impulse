@@ -34,16 +34,25 @@ def parse_glossary_json(text: str) -> Glossary:
         raise ValueError("术语表不是合法 JSON") from exc
     if not isinstance(raw, dict):
         raise ValueError("术语表必须是「术语 -> 同义词列表」的 JSON 对象")
-    entries: list[tuple[str, tuple[str, ...]]] = []
-    for term, synonyms in raw.items():
+    return glossary_from_mapping(raw)
+
+
+def glossary_from_mapping(entries: Mapping[str, object]) -> Glossary:
+    """把 术语 -> 同义词列表 的映射校验并转成 `Glossary`。"""
+    if not isinstance(entries, Mapping):
+        raise ValueError("术语表必须是「术语 -> 同义词列表」的映射")
+    normalized: list[tuple[str, tuple[str, ...]]] = []
+    for term, synonyms in entries.items():
         if not isinstance(term, str) or not term.strip():
             raise ValueError("术语表的术语必须是非空字符串")
-        if not isinstance(synonyms, list) or not all(
-            isinstance(item, str) and item.strip() for item in synonyms
+        if (
+            isinstance(synonyms, str)
+            or not isinstance(synonyms, list)
+            or not all(isinstance(item, str) and item.strip() for item in synonyms)
         ):
             raise ValueError(f"术语 {term} 的同义词必须是字符串列表")
-        entries.append((term.strip(), tuple(item.strip() for item in synonyms)))
-    return Glossary(entries=tuple(entries))
+        normalized.append((term.strip(), tuple(item.strip() for item in synonyms)))
+    return Glossary(entries=tuple(normalized))
 
 
 def build_glossary_from_env(environ: Mapping[str, str] | None = None) -> Glossary:
@@ -92,5 +101,6 @@ __all__ = [
     "QueryExpansion",
     "build_glossary_from_env",
     "expand_query",
+    "glossary_from_mapping",
     "parse_glossary_json",
 ]

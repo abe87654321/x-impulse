@@ -95,9 +95,7 @@ def test_apply_tuning_overrides_rejects_invalid_values() -> None:
 
 
 def test_glossary_override_is_not_part_of_retrieval_config() -> None:
-    assert apply_retrieval_overrides(
-        _base(), {GLOSSARY_KEY: {"报销": ["费用报销"]}}
-    ) == _base()
+    assert apply_retrieval_overrides(_base(), {GLOSSARY_KEY: {"报销": ["费用报销"]}}) == _base()
 
 
 async def test_glossary_setting_round_trip_and_default() -> None:
@@ -118,9 +116,7 @@ async def test_glossary_setting_round_trip_and_default() -> None:
 
     for bad in ({"报销": "费用报销"}, {"": ["x"]}, {"报销": [""]}, ["报销"]):
         with pytest.raises(RetrievalSettingsError):
-            await service.update(
-                [ROLE_SYSTEM_ADMIN], "t1", {GLOSSARY_KEY: bad}, updated_by="admin"
-            )
+            await service.update([ROLE_SYSTEM_ADMIN], "t1", {GLOSSARY_KEY: bad}, updated_by="admin")
 
 
 async def test_partial_updates_merge_with_existing_overrides() -> None:

@@ -199,6 +199,7 @@ class RecallFilter:
 | `retrieval.top_k` | `top_k` | 正整数 |
 | `retrieval.min_score` | `min_score` | 数值 ≥ 0 |
 | `retrieval.authoritative_doc_ids` | `authoritative_doc_ids` | 非空字符串列表（去重排序） |
+| `retrieval.term_glossary` | （FR-08-04，不属 `RetrievalConfig`） | 术语 → 同义词列表 的 JSON 对象 |
 
 - **即时生效**：`HybridRetrievalService` 每次检索调用 `settings.config_for(tenant, base)` 合并
   覆盖值并传给 `Retriever`（`config=` 参数）；无重启。`build_hybrid_retrieval_service_from_env`
@@ -206,6 +207,10 @@ class RecallFilter:
 - **缓存一致性**：检索缓存键包含 `RetrievalConfig.cache_signature()`
   （fusion/权重/rrf_k/min_score/authority_weight/authoritative_doc_ids），
   调参后不会误命中旧参数下的候选。
+- **术语表管理（FR-08-04）**：`retrieval.term_glossary` 持久化在 `service_settings`；
+  `RetrievalSettingsService.glossary_for(tenant, default)` 读库返回 `Glossary`（无覆盖时回退环境
+  术语表）。`ChatService(retrieval_settings=...)` 每请求解析术语表，组合根
+  `build_chat_service_from_env` 注入 `PostgresSettingsStore`，管理员修改后即时生效。
 - **管理 API**：`create_admin_retrieval_app(service)` 提供
   `GET /admin/settings/retrieval` 与 `PUT /admin/settings/retrieval`（body
   `{"updates": {...}}`）。身份取 `x-principal-id` + `x-roles` + `x-tenant-id`；写角色沿用
@@ -328,7 +333,7 @@ collection=None, config=None, environ=None)`
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
 - **管理面可视化 UI / 灰度发布**（FR-08-11）与**术语表管理界面**（FR-08-04）未包含：
-  当前只提供参数/术语表的配置入口与 API。
+  当前只提供参数/术语表的配置入口、持久化与 API。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。

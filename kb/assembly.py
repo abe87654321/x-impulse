@@ -122,12 +122,14 @@ def build_chat_service_from_env(
     environ: Mapping[str, str] | None = None,
 ) -> ChatService:
     env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
     return ChatService(
         answers,
         audit=build_audit_store_from_env(dsn, env),
-        dsn=dsn,
+        dsn=resolved_dsn,
         subject_indexer=build_subject_indexer_from_env(env),
         glossary=build_glossary_from_env(env),
+        retrieval_settings=RetrievalSettingsService(PostgresSettingsStore(resolved_dsn)),
     )
 
 

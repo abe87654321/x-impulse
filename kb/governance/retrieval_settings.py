@@ -16,6 +16,7 @@ from kb.governance.settings_service import (
 )
 from kb.governance.settings_store import SettingsStore
 from kb.retrieval.models import RetrievalConfig
+from kb.retrieval.query_expansion import Glossary, glossary_from_mapping
 
 AUTHORITATIVE_DOCS_KEY = "retrieval.authoritative_doc_ids"
 FUSION_KEY = "retrieval.fusion"
@@ -23,6 +24,7 @@ BM25_WEIGHT_KEY = "retrieval.bm25_weight"
 VECTOR_WEIGHT_KEY = "retrieval.vector_weight"
 TOP_K_KEY = "retrieval.top_k"
 MIN_SCORE_KEY = "retrieval.min_score"
+GLOSSARY_KEY = "retrieval.term_glossary"
 ALLOWED_SETTING_KEYS = (
     AUTHORITATIVE_DOCS_KEY,
     FUSION_KEY,
@@ -30,6 +32,7 @@ ALLOWED_SETTING_KEYS = (
     VECTOR_WEIGHT_KEY,
     TOP_K_KEY,
     MIN_SCORE_KEY,
+    GLOSSARY_KEY,
 )
 _FUSION_VALUES = frozenset({"weighted", "rrf"})
 
@@ -46,6 +49,8 @@ def apply_retrieval_overrides(
         return base
     changes: dict[str, object] = {}
     for key, value in overrides.items():
+        if key == GLOSSARY_KEY:
+            continue
         if key == AUTHORITATIVE_DOCS_KEY:
             changes["authoritative_doc_ids"] = frozenset(_normalize_value(key, value))
         elif key == FUSION_KEY:
@@ -84,6 +89,16 @@ class RetrievalSettingsService:
 
     async def config_for(self, tenant_id: str, base: RetrievalConfig) -> RetrievalConfig:
         return apply_retrieval_overrides(base, await self._load_overrides(tenant_id))
+
+    async def glossary_for(self, tenant_id: str, default: Glossary | None = None) -> Glossary:
+        overrides = await self._load_overrides(tenant_id)
+        raw = overrides.get(GLOSSARY_KEY)
+        if raw is None:
+            return default if default is not None else Glossary(entries=())
+        try:
+            return glossary_from_mapping(raw)
+        except ValueError as exc:
+            raise RetrievalSettingsError(str(exc)) from exc
 
     async def update(
         self,
@@ -135,6 +150,14 @@ def _normalize_value(key: str, value: object) -> object:
         if value <= 0:
             raise RetrievalSettingsError("top_k 必须 > 0")
         return value
+    if key == GLOSSARY_KEY:
+        if not isinstance(value, dict):
+            raise RetrievalSettingsError("term_glossary 必须是对象")
+        try:
+            glossary = glossary_from_mapping(value)
+        except ValueError as exc:
+            raise RetrievalSettingsError(str(exc)) from exc
+        return {term: list(synonyms) for term, synonyms in glossary.entries}
     raise RetrievalSettingsError(f"未知检索设置：{key}")
 
 
@@ -147,6 +170,7 @@ __all__ = [
     "AUTHORITATIVE_DOCS_KEY",
     "BM25_WEIGHT_KEY",
     "FUSION_KEY",
+    "GLOSSARY_KEY",
     "MIN_SCORE_KEY",
     "TOP_K_KEY",
     "VECTOR_WEIGHT_KEY",

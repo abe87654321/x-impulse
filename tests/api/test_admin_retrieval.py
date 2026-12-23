@@ -102,9 +102,7 @@ async def test_admin_retrieval_updates_tuning_parameters():
 async def test_admin_retrieval_updates_glossary():
     service = RetrievalSettingsService(InMemorySettingsStore())
     app = create_admin_retrieval_app(service)
-    body = json.dumps(
-        {"updates": {"retrieval.term_glossary": {"报销": ["费用报销"]}}}
-    ).encode()
+    body = json.dumps({"updates": {"retrieval.term_glossary": {"报销": ["费用报销"]}}}).encode()
 
     status, payload = await _call(
         app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
@@ -112,9 +110,7 @@ async def test_admin_retrieval_updates_glossary():
     assert status == 200
     assert payload["values"]["retrieval.term_glossary"] == {"报销": ["费用报销"]}
 
-    status, payload = await _call(
-        app, "GET", "/admin/settings/retrieval", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/settings/retrieval", headers=_headers())
     assert status == 200
     assert payload["values"]["retrieval.term_glossary"] == {"报销": ["费用报销"]}
 

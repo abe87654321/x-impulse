@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import asyncpg
 
@@ -32,6 +32,9 @@ from kb.retrieval.models import RetrievedChunk
 from kb.retrieval.query_expansion import Glossary, expand_query
 from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
+
+if TYPE_CHECKING:
+    from kb.governance.retrieval_settings import RetrievalSettingsService
 
 _SESSION_SQL = """
 INSERT INTO sessions (session_id, tenant_id, principal_id, channel)
@@ -97,6 +100,7 @@ class ChatService:
         subject_indexer: SubjectIndexer | None = None,
         clock: Callable[[], datetime] | None = None,
         glossary: Glossary | None = None,
+        retrieval_settings: RetrievalSettingsService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -108,6 +112,12 @@ class ChatService:
         self._subject_indexer = subject_indexer
         self._clock = clock or (lambda: datetime.now(UTC))
         self._glossary = glossary or Glossary(entries=())
+        self._retrieval_settings = retrieval_settings
+
+    async def _resolve_glossary(self, tenant_id: str) -> Glossary:
+        if self._retrieval_settings is None:
+            return self._glossary
+        return await self._retrieval_settings.glossary_for(tenant_id, self._glossary)
 
     async def ask(
         self,
@@ -133,7 +143,8 @@ class ChatService:
         answer_id = f"ans_{uuid.uuid4().hex}"
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
-        expanded = expand_query(rewritten.rewritten, self._glossary)
+        glossary = await self._resolve_glossary(tenant_id)
+        expanded = expand_query(rewritten.rewritten, glossary)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -187,7 +198,8 @@ class ChatService:
         answer_id = f"ans_{uuid.uuid4().hex}"
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
-        expanded = expand_query(rewritten.rewritten, self._glossary)
+        glossary = await self._resolve_glossary(tenant_id)
+        expanded = expand_query(rewritten.rewritten, glossary)
         await self._begin_query(
             ctx,
             tenant_id,
