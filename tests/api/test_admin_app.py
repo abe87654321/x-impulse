@@ -135,3 +135,47 @@ async def test_create_admin_app_wires_services_into_one_app():
 
     status, _ = await _call(app, "GET", "/admin/sources", headers=headers)
     assert status == 404
+
+
+async def _call_raw(app, method, path):
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "query_string": b"",
+        "headers": [],
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    status = sent[0]["status"]
+    headers = {k.decode().lower(): v.decode() for k, v in sent[0]["headers"]}
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, headers, body.decode("utf-8")
+
+
+async def test_admin_nav_page_lists_console_entries():
+    app = create_admin_app(retrieval=RetrievalSettingsService(InMemorySettingsStore()))
+    for path in ("/admin", "/admin/ui"):
+        status, headers, html = await _call_raw(app, "GET", path)
+        assert status == 200
+        assert headers["content-type"].startswith("text/html")
+        for link in (
+            "/admin/settings/retrieval/ui",
+            "/admin/usage/ui",
+            "/v1/retrieval/diagnostics/ui",
+            "/admin/sources",
+            "/admin/feedback",
+            "/admin/curated-qa",
+            "/admin/monitor",
+            "/admin/knowledge-gaps",
+            "/admin/conflicts",
+        ):
+            assert link in html
+        assert "管理后台" in html
