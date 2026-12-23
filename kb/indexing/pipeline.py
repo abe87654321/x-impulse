@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from kb.audit.writer import AuditEvent, AuditStore
+from kb.governance.resource_isolation import IndexingDeferredError, IndexingGate
 from kb.indexing.ids import chunk_id as make_chunk_id
 from kb.indexing.ids import document_id as make_document_id
 from kb.indexing.models import (
@@ -81,6 +82,7 @@ class IndexingPipeline:
         raw_store: RawObjectStore | None = None,
         authorization: SourceAuthorizationChecker | None = None,
         audit: AuditStore | None = None,
+        index_gate: IndexingGate | None = None,
     ) -> None:
         self._connector = connector
         self._store = store
@@ -95,6 +97,21 @@ class IndexingPipeline:
         self._raw_store = raw_store
         self._authorization = authorization
         self._audit = audit
+        self._index_gate = index_gate
+
+    async def _ensure_admitted(self) -> None:
+        if self._index_gate is None:
+            return
+        decision = await self._index_gate.admit(self._tenant_id, self._source_id)
+        if not decision.allowed:
+            retry = (
+                "" if decision.next_window_start is None
+                else f"，建议重试时间 {decision.next_window_start.isoformat()}"
+            )
+            raise IndexingDeferredError(
+                f"索引任务不在允许的批处理窗口内（{decision.reason}）{retry}",
+                retry_at=decision.next_window_start,
+            )
 
     async def _record_suppression(self, scope_type: str, target_id: str) -> None:
         if self._audit is None:
@@ -120,6 +137,7 @@ class IndexingPipeline:
 
     async def run(self, scope: Scope | None = None) -> IndexingStats:
         await self._ensure_authorized()
+        await self._ensure_admitted()
         scanned = indexed = skipped = suppressed = failed = 0
         errors: list[str] = []
 
@@ -152,6 +170,7 @@ class IndexingPipeline:
         `force=True` 用于单篇重跑：跳过"内容未变"短路，强制重新切分索引。
         """
         await self._ensure_authorized()
+        await self._ensure_admitted()
         try:
             if await self._suppression.is_suppressed(
                 self._tenant_id,

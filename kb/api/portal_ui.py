@@ -45,6 +45,39 @@ const I18N = {
   en: {ask: "Ask", export: "Export History", history: "History", favorites: "Favorites",
        empty: "No records", copy: "Share link"},
 };
+function authHeaders() {
+  return {
+    "content-type": "application/json",
+    "x-principal-id": $("principal").value,
+    "x-tenant-id": $("tenant").value,
+  };
+}
+async function syncLibrary() {
+  try {
+    const hres = await fetch("/v1/history?limit=50", {headers: authHeaders()});
+    if (hres.status === 200) {
+      const data = await hres.json();
+      history = (data.history || []).map((h) => ({
+        question: h.raw_text || "(提问原文未留存)",
+        text: h.answer_text || "",
+        answer_id: h.answer_id || "",
+        query_id: h.query_id || "",
+        citations: [],
+      }));
+    }
+    const fres = await fetch("/v1/favorites", {headers: authHeaders()});
+    if (fres.status === 200) {
+      const data = await fres.json();
+      favorites = (data.favorites || []).map((f) => ({
+        question: f.answer_id,
+        text: f.answer_text || "",
+        answer_id: f.answer_id,
+        citations: [],
+      }));
+    }
+    renderLists();
+  } catch (e) { /* 保持本地缓存作为降级 */ }
+}
 let lang = localStorage.getItem("kb_lang") || "zh";
 let history = JSON.parse(localStorage.getItem("kb_history") || "[]");
 let favorites = JSON.parse(localStorage.getItem("kb_favorites") || "[]");
@@ -84,8 +117,20 @@ function renderLists() {
   }
 }
 function toggleFavorite(item) {
+  if (!item.answer_id) return;
   const idx = favorites.findIndex((x) => x.answer_id === item.answer_id);
-  if (idx >= 0) favorites.splice(idx, 1); else favorites.push(item);
+  if (idx >= 0) {
+    favorites.splice(idx, 1);
+    fetch(`/v1/favorites/${encodeURIComponent(item.answer_id)}`, {
+      method: "DELETE", headers: authHeaders(),
+    }).catch(() => {});
+  } else {
+    favorites.push(item);
+    fetch("/v1/favorites", {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({tenant_id: $("tenant").value, answer_id: item.answer_id}),
+    }).catch(() => {});
+  }
   localStorage.setItem("kb_favorites", JSON.stringify(favorites));
   renderLists();
 }
@@ -118,6 +163,7 @@ $("ask").onclick = async () => {
   }
   $("answers").prepend(div);
   renderLists();
+  syncLibrary();
 };
 $("export").onclick = () => {
   const lines = history.map((h, i) => `## ${i + 1}. ${h.question}\\n\\n${h.text}\\n`);
@@ -133,6 +179,7 @@ $("lang").onchange = () => {
   applyLang();
 };
 applyLang();
+syncLibrary();
 </script>
 </body>
 </html>

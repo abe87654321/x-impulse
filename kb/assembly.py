@@ -74,6 +74,7 @@ from kb.governance.operations_dashboard import (
     PostgresOperationsDashboardRepository,
 )
 from kb.governance.privacy_settings import PrivacySettingsService
+from kb.governance.resource_isolation import ResourceIsolationService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
@@ -308,6 +309,7 @@ def build_admin_app_from_env(
             settings=settings_store,
             audit=audit_store,
         ),
+        resource_isolation=ResourceIsolationService(settings_store),
     )
 
 
@@ -351,6 +353,7 @@ def build_app_from_env(
         session_export=SessionExportService(
             PostgresSessionExportRepository(resolved_dsn)
         ),
+        channel_signature_env=env,
     )
 
 

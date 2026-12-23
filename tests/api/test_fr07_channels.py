@@ -110,7 +110,10 @@ async def test_portal_ui_is_served_and_covers_features():
         assert status == 200
         html = raw.decode("utf-8")
         assert "viewport" in html
-        for marker in ("history", "favorite", "export", "lang", "/v1/ask"):
+        for marker in (
+            "history", "favorite", "export", "lang", "/v1/ask",
+            "/v1/history", "/v1/favorites",
+        ):
             assert marker in html.lower()
     assert "viewport" in PORTAL_HTML
 

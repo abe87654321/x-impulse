@@ -27,6 +27,7 @@ from kb.api.admin_monitor import create_admin_monitor_app
 from kb.api.admin_observability import create_admin_observability_app
 from kb.api.admin_operations import create_admin_operations_app
 from kb.api.admin_privacy import create_admin_privacy_app
+from kb.api.admin_resource_isolation import create_admin_resource_isolation_app
 from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_review import create_admin_review_app
 from kb.api.admin_settings import create_admin_settings_app
@@ -50,6 +51,7 @@ from kb.governance.observability import ObservabilityService
 from kb.governance.online_review import OnlineSamplingService
 from kb.governance.operations_dashboard import OperationsDashboardService
 from kb.governance.privacy_settings import PrivacySettingsService
+from kb.governance.resource_isolation import ResourceIsolationService
 from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_service import BackupSettingsService
 from kb.governance.slo import SloService
@@ -90,6 +92,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("retrieval", _is_prefix("/admin/settings/retrieval")),
     ("content_safety", _is_prefix("/admin/settings/content-safety")),
     ("privacy", _is_prefix("/admin/settings/privacy")),
+    ("resource_isolation", _is_prefix("/admin/settings/resource-isolation")),
     ("feedback", _is_prefix("/admin/feedback")),
     ("curated_qa", _is_prefix("/admin/curated-qa")),
     ("usage", _is_prefix("/admin/usage")),
@@ -160,6 +163,7 @@ def create_admin_app(
     slo: SloService | None = None,
     vector_health: VectorHealthService | None = None,
     review: OnlineSamplingService | None = None,
+    resource_isolation: ResourceIsolationService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -211,6 +215,10 @@ def create_admin_app(
         apps["vector_health"] = create_admin_vector_health_app(vector_health)
     if review is not None:
         apps["review"] = create_admin_review_app(review)
+    if resource_isolation is not None:
+        apps["resource_isolation"] = create_admin_resource_isolation_app(
+            resource_isolation
+        )
     return compose_admin_apps(apps)
 
 

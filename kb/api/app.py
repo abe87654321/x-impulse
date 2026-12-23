@@ -21,7 +21,12 @@ from kb.api.answer_access import (
     PermissionDenied,
 )
 from kb.api.channel_outbound import ChannelSender
-from kb.api.channels import SUPPORTED_CHANNELS, parse_channel_payload
+from kb.api.channels import (
+    SUPPORTED_CHANNELS,
+    ChannelSignatureError,
+    parse_channel_payload,
+    verify_channel_signature,
+)
 from kb.api.chat_service import ChatService, ChatStreamEvent
 from kb.api.portal_ui import PORTAL_HTML
 from kb.api.session_export import PermissionDenied as ExportPermissionDenied
@@ -59,6 +64,7 @@ def create_app(
     user_library: UserLibraryService | None = None,
     channel_senders: Mapping[str, ChannelSender] | None = None,
     session_export: SessionExportService | None = None,
+    channel_signature_env: Mapping[str, str] | None = None,
 ) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -112,7 +118,13 @@ def create_app(
 
         if method == "POST" and path.startswith("/v1/channels/"):
             await _handle_channel_webhook(
-                service, channel_senders, scope, receive, send, path
+                service,
+                channel_senders,
+                channel_signature_env,
+                scope,
+                receive,
+                send,
+                path,
             )
             return
 
@@ -366,6 +378,7 @@ async def _handle_answer_lookup(
 async def _handle_channel_webhook(
     service: ChatService,
     channel_senders: Mapping[str, ChannelSender] | None,
+    channel_signature_env: Mapping[str, str] | None,
     scope: dict[str, Any],
     receive: Receive,
     send: Send,
@@ -383,8 +396,21 @@ async def _handle_channel_webhook(
         key.decode("latin-1").lower(): value.decode("latin-1")
         for key, value in scope.get("headers", [])
     }
+    raw_body = await _read_body(receive)
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
     try:
-        payload = json.loads(await _read_body(receive) or b"{}")
+        verify_channel_signature(
+            channel,
+            headers=headers,
+            query=query,
+            raw_body=raw_body,
+            environ=channel_signature_env,
+        )
+    except ChannelSignatureError:
+        await _json(send, 401, {"error": "invalid_signature"})
+        return
+    try:
+        payload = json.loads(raw_body or b"{}")
         message = parse_channel_payload(channel, payload)
     except (ValueError, TypeError):
         await _json(send, 400, {"error": "invalid_request"})
