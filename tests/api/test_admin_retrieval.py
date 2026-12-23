@@ -115,6 +115,65 @@ async def test_admin_retrieval_updates_glossary():
     assert payload["values"]["retrieval.term_glossary"] == {"报销": ["费用报销"]}
 
 
+async def test_admin_retrieval_staged_rollout_promote_and_discard():
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    app = create_admin_retrieval_app(service)
+    body = json.dumps(
+        {"updates": {"retrieval.top_k": 20}, "rollout_percent": 10}
+    ).encode()
+
+    status, payload = await _call(
+        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
+    )
+    assert status == 200
+    assert payload["values"] == {}
+
+    status, payload = await _call(
+        app, "GET", "/admin/settings/retrieval", headers=_headers()
+    )
+    assert status == 200
+    assert payload["staged"] == {"percent": 10, "values": {"retrieval.top_k": 20}}
+
+    status, payload = await _call(
+        app, "POST", "/admin/settings/retrieval/promote", headers=_headers()
+    )
+    assert status == 200
+    assert payload["values"]["retrieval.top_k"] == 20
+
+    status, _ = await _call(
+        app, "POST", "/admin/settings/retrieval/promote", headers=_headers()
+    )
+    assert status == 400
+
+
+async def test_admin_retrieval_serves_visual_config_page():
+    app = create_admin_retrieval_app(RetrievalSettingsService(InMemorySettingsStore()))
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/admin/settings/retrieval/ui",
+        "headers": [],
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+
+    assert sent[0]["status"] == 200
+    headers = {k.decode().lower(): v.decode() for k, v in sent[0]["headers"]}
+    assert headers["content-type"].startswith("text/html")
+    html = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    text = html.decode("utf-8")
+    assert "bm25_weight" in text
+    assert "term_glossary" in text
+    assert "rollout_percent" in text
+
+
 async def test_admin_retrieval_rejects_non_admin_agent_and_bad_values():
     service = RetrievalSettingsService(InMemorySettingsStore())
     app = create_admin_retrieval_app(service)

@@ -119,6 +119,81 @@ async def test_glossary_setting_round_trip_and_default() -> None:
             await service.update([ROLE_SYSTEM_ADMIN], "t1", {GLOSSARY_KEY: bad}, updated_by="admin")
 
 
+async def test_staged_rollout_cohort_promote_and_discard() -> None:
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    await service.update(
+        [ROLE_SYSTEM_ADMIN], "t1", {"retrieval.top_k": 5}, updated_by="a"
+    )
+    staged_result = await service.update(
+        [ROLE_SYSTEM_ADMIN],
+        "t1",
+        {"retrieval.top_k": 20},
+        updated_by="b",
+        rollout_percent=50,
+    )
+
+    assert staged_result == {"retrieval.top_k": 5}
+    assert await service.overrides_for([ROLE_SYSTEM_ADMIN], "t1") == {"retrieval.top_k": 5}
+    assert await service.staged_for([ROLE_SYSTEM_ADMIN], "t1") == {
+        "percent": 50,
+        "values": {"retrieval.top_k": 20},
+    }
+    assert (await service.config_for("t1", _base())).top_k == 5
+    tops = {
+        (await service.config_for("t1", _base(), cohort_key=f"user{i}")).top_k
+        for i in range(100)
+    }
+    assert tops == {5, 20}
+
+    promoted = await service.promote([ROLE_SYSTEM_ADMIN], "t1", updated_by="b")
+    assert promoted["retrieval.top_k"] == 20
+    assert await service.staged_for([ROLE_SYSTEM_ADMIN], "t1") is None
+    assert (await service.config_for("t1", _base(), cohort_key="user1")).top_k == 20
+
+    await service.update(
+        [ROLE_SYSTEM_ADMIN],
+        "t1",
+        {"retrieval.top_k": 30},
+        updated_by="c",
+        rollout_percent=10,
+    )
+    await service.discard([ROLE_SYSTEM_ADMIN], "t1")
+    assert await service.staged_for([ROLE_SYSTEM_ADMIN], "t1") is None
+    assert (await service.config_for("t1", _base(), cohort_key="user1")).top_k == 20
+
+    with pytest.raises(RetrievalSettingsError):
+        await service.update(
+            [ROLE_SYSTEM_ADMIN],
+            "t1",
+            {"retrieval.top_k": 30},
+            updated_by="c",
+            rollout_percent=0,
+        )
+
+
+async def test_staged_glossary_rollout_respects_cohort() -> None:
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    await service.update(
+        [ROLE_SYSTEM_ADMIN],
+        "t1",
+        {GLOSSARY_KEY: {"报销": ["费用报销"]}},
+        updated_by="a",
+        rollout_percent=100,
+    )
+    await service.update(
+        [ROLE_SYSTEM_ADMIN],
+        "t1",
+        {GLOSSARY_KEY: {"报销": ["新同义词"]}},
+        updated_by="b",
+        rollout_percent=50,
+    )
+    seen = {
+        (await service.glossary_for("t1", cohort_key=f"user{i}")).entries[0][1]
+        for i in range(100)
+    }
+    assert seen == {("费用报销",), ("新同义词",)}
+
+
 async def test_partial_updates_merge_with_existing_overrides() -> None:
     store = InMemorySettingsStore()
     service = RetrievalSettingsService(store)
