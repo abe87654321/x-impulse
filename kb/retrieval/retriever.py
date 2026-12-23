@@ -136,6 +136,7 @@ class Retriever:
         tenant_id: str,
         k: int | None = None,
         metadata: MetadataFilter | None = None,
+        config: RetrievalConfig | None = None,
     ) -> list[RetrievedChunk]:
         results, _ = await self._retrieve(
             ctx,
@@ -143,6 +144,7 @@ class Retriever:
             tenant_id=tenant_id,
             k=k,
             metadata=metadata,
+            config=config,
             collect_trace=False,
         )
         return results
@@ -155,6 +157,7 @@ class Retriever:
         tenant_id: str,
         k: int | None = None,
         metadata: MetadataFilter | None = None,
+        config: RetrievalConfig | None = None,
     ) -> tuple[list[RetrievedChunk], RetrievalTrace]:
         results, trace = await self._retrieve(
             ctx,
@@ -162,6 +165,7 @@ class Retriever:
             tenant_id=tenant_id,
             k=k,
             metadata=metadata,
+            config=config,
             collect_trace=True,
         )
         assert trace is not None
@@ -175,9 +179,10 @@ class Retriever:
         tenant_id: str,
         k: int | None,
         metadata: MetadataFilter | None,
+        config: RetrievalConfig | None,
         collect_trace: bool,
     ) -> tuple[list[RetrievedChunk], RetrievalTrace | None]:
-        cfg = self._config
+        cfg = config if config is not None else self._config
         top_k = cfg.top_k if k is None else k
         if top_k <= 0:
             raise ValueError("k 必须 > 0")

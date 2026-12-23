@@ -1,0 +1,116 @@
+"""检索参数管理面设置 —— FR-04-11 权威文档标记 / FR-04-13 参数在线调优。
+
+设置持久化在 `service_settings`（只存管理员显式覆盖的值）；检索每次请求读取并合并到
+`RetrievalConfig` 基线上，因此修改后即时生效，无需重启。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+
+from kb.governance.settings_service import (
+    DEFAULT_SETTINGS_READERS,
+    DEFAULT_SETTINGS_WRITERS,
+    SettingsWriteDenied,
+)
+from kb.governance.settings_store import SettingsStore
+from kb.retrieval.models import RetrievalConfig
+
+AUTHORITATIVE_DOCS_KEY = "retrieval.authoritative_doc_ids"
+ALLOWED_SETTING_KEYS = (AUTHORITATIVE_DOCS_KEY,)
+
+
+class RetrievalSettingsError(ValueError):
+    """检索设置键未知或取值非法。"""
+
+
+def apply_retrieval_overrides(
+    base: RetrievalConfig, overrides: Mapping[str, object]
+) -> RetrievalConfig:
+    """把管理面覆盖值合并到基线配置；未知键或非法值抛 `RetrievalSettingsError`。"""
+    if not overrides:
+        return base
+    changes: dict[str, object] = {}
+    for key, value in overrides.items():
+        if key == AUTHORITATIVE_DOCS_KEY:
+            doc_ids = _normalize_authoritative_docs(value)
+            changes["authoritative_doc_ids"] = frozenset(doc_ids)
+        else:
+            raise RetrievalSettingsError(f"未知检索设置：{key}")
+    try:
+        return replace(base, **changes)
+    except ValueError as exc:
+        raise RetrievalSettingsError(str(exc)) from exc
+
+
+class RetrievalSettingsService:
+    def __init__(
+        self,
+        store: SettingsStore,
+        *,
+        writers: frozenset[str] = DEFAULT_SETTINGS_WRITERS,
+        readers: frozenset[str] = DEFAULT_SETTINGS_READERS,
+    ) -> None:
+        self._store = store
+        self._writers = writers
+        self._readers = readers
+
+    async def overrides_for(self, roles: Sequence[str], tenant_id: str) -> dict[str, object]:
+        self._require(roles, self._readers, "读取检索设置")
+        return await self._load_overrides(tenant_id)
+
+    async def config_for(self, tenant_id: str, base: RetrievalConfig) -> RetrievalConfig:
+        return apply_retrieval_overrides(base, await self._load_overrides(tenant_id))
+
+    async def update(
+        self,
+        roles: Sequence[str],
+        tenant_id: str,
+        updates: Mapping[str, object],
+        *,
+        updated_by: str,
+    ) -> dict[str, object]:
+        self._require(roles, self._writers, "修改检索设置")
+        normalized = {key: _normalize_value(key, value) for key, value in updates.items()}
+        existing = await self._load_overrides(tenant_id)
+        apply_retrieval_overrides(_validation_base(), {**existing, **normalized})
+        for key, value in normalized.items():
+            await self._store.put(tenant_id, key, value, updated_by)
+        return {**existing, **normalized}
+
+    async def _load_overrides(self, tenant_id: str) -> dict[str, object]:
+        stored = await self._store.load(tenant_id)
+        return {key: stored[key] for key in ALLOWED_SETTING_KEYS if key in stored}
+
+    @staticmethod
+    def _require(roles: Sequence[str], allowed: frozenset[str], action: str) -> None:
+        if not any(role in allowed for role in roles):
+            raise SettingsWriteDenied(f"当前角色无权{action}")
+
+
+def _normalize_value(key: str, value: object) -> object:
+    if key == AUTHORITATIVE_DOCS_KEY:
+        return _normalize_authoritative_docs(value)
+    raise RetrievalSettingsError(f"未知检索设置：{key}")
+
+
+def _normalize_authoritative_docs(value: object) -> list[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip() for item in value
+    ):
+        raise RetrievalSettingsError("authoritative_doc_ids 必须是非空字符串列表")
+    return sorted({item.strip() for item in value})
+
+
+def _validation_base() -> RetrievalConfig:
+    return RetrievalConfig(audience_allowlist=frozenset({"internal_only"}))
+
+
+__all__ = [
+    "ALLOWED_SETTING_KEYS",
+    "AUTHORITATIVE_DOCS_KEY",
+    "RetrievalSettingsError",
+    "RetrievalSettingsService",
+    "apply_retrieval_overrides",
+]

@@ -26,6 +26,7 @@ from kb.compliance.restriction import RestrictionService
 from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
+from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
 from kb.identity.repository import DEFAULT_TENANT
 from kb.indexing.embedding import build_embedder_from_env
@@ -110,6 +111,7 @@ def build_hybrid_retrieval_service_from_env(
         config=config,
         cache=build_query_cache_from_env(resolved_dsn, env),
         reranker=reranker,
+        settings=RetrievalSettingsService(PostgresSettingsStore(resolved_dsn)),
     )
 
 

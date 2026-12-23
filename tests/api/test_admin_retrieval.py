@@ -43,9 +43,7 @@ def _headers(**extra: str) -> dict[str, str]:
 
 
 async def test_admin_retrieval_requires_identity_and_tenant():
-    app = create_admin_retrieval_app(
-        RetrievalSettingsService(InMemorySettingsStore())
-    )
+    app = create_admin_retrieval_app(RetrievalSettingsService(InMemorySettingsStore()))
     status, payload = await _call(app, "GET", "/admin/settings/retrieval")
     assert status == 401
 
@@ -70,9 +68,7 @@ async def test_admin_retrieval_marks_authoritative_documents_and_reads_them():
     assert status == 200
     assert payload["values"] == {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}
 
-    status, payload = await _call(
-        app, "GET", "/admin/settings/retrieval", headers=_headers()
-    )
+    status, payload = await _call(app, "GET", "/admin/settings/retrieval", headers=_headers())
     assert status == 200
     assert payload["values"] == {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}
 
@@ -102,7 +98,5 @@ async def test_admin_retrieval_rejects_non_admin_agent_and_bad_values():
     assert payload["error"] == "agent_execution_forbidden"
 
     bad = json.dumps({"updates": {"retrieval.unknown": 1}}).encode()
-    status, _ = await _call(
-        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad
-    )
+    status, _ = await _call(app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad)
     assert status == 400

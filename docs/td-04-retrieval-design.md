@@ -4,7 +4,7 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~10、FR-04-12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
@@ -177,6 +177,11 @@ class RecallFilter:
 - 融合后丢弃 `score < min_score` 的候选（FR-04-09，默认 `0.0`）；无证据进入生成层的拒答路径。
 - **同分排序（FR-04-10）**：`fuse` 对最终候选按 `(score 降序, source_updated_at 降序)` 排序，
   即同等（分数相同）相关度下更新时间更近的排前；`source_updated_at` 为 NULL 的排最后。
+- **权威度加权（FR-04-11）**：`RetrievalConfig.authority_weight`（默认 `0.2`，不得为负）与
+  `authoritative_doc_ids`（管理员标记的 `doc_id` 集合）；`fuse` 对命中集合的候选
+  `score += authority_weight` 后再排序。管理员通过管理面设置 `retrieval.authoritative_doc_ids`
+  （`service_settings` 持久化，`GET/PUT /admin/settings/retrieval`，写权限同设置项角色；
+  agent 禁止执行 PUT）标记；检索每次请求读取，修改后即时生效。
 
 ---
 
@@ -292,7 +297,7 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **权威度加权/在线调优**（FR-04-11/13）尚未实现，不在本文档规格内。
+- **参数在线调优**（FR-04-13）的管理面键与校验见 §2·5（扩展中）。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。

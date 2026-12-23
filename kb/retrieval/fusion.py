@@ -30,8 +30,21 @@ def fuse(recall: HybridRecall, config: RetrievalConfig) -> list[ScoredChunk]:
             bm25_weight=config.bm25_weight,
             vector_weight=config.vector_weight,
         )
-    # FR-04-10：同等相关度下更新时间更近的排前（无时间戳排最后）。
-    return sorted(scored, key=_recency_rank_key, reverse=True)
+    # FR-04-11：管理员标记的权威文档加权提升。
+    boosted = [
+        ScoredChunk(
+            record=item.record,
+            score=item.score
+            + (
+                config.authority_weight
+                if item.record.doc_id in config.authoritative_doc_ids
+                else 0.0
+            ),
+        )
+        for item in scored
+    ]
+    # FR-04-10：同等（分数相同）相关度下更新时间更近的排前（无时间戳排最后）。
+    return sorted(boosted, key=_recency_rank_key, reverse=True)
 
 
 def _recency_rank_key(item: ScoredChunk) -> tuple[float, float]:

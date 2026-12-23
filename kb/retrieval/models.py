@@ -129,6 +129,9 @@ class RetrievalConfig:
     rerank_enabled: bool = False
     # 重排候选深度：先取更深的候选再精排到 top_k。FR-04-17 同时测 10/50。
     rerank_top_k: int = 50
+    # FR-04-11：管理员标记的权威文档（doc_id）加权提升。
+    authority_weight: float = 0.2
+    authoritative_doc_ids: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.audience_allowlist:
@@ -147,3 +150,5 @@ class RetrievalConfig:
             raise ValueError("rrf_k 必须 > 0")
         if self.rerank_top_k <= 0:
             raise ValueError("rerank_top_k 必须 > 0")
+        if self.authority_weight < 0:
+            raise ValueError("authority_weight 不得为负")

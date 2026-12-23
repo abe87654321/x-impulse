@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from kb.database import Database
+from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.identity.permissions import AclRow, DelegationContext, ScopeLevel, build_chain, evaluate
 from kb.indexing.embedding import Embedder
 from kb.indexing.vector_store import VectorStore
@@ -280,11 +281,13 @@ class HybridRetrievalService:
         config: RetrievalConfig | None = None,
         cache: QueryCache | None = None,
         reranker: Reranker | None = None,
+        settings: RetrievalSettingsService | None = None,
     ) -> None:
         self._tenant_id = tenant_id
         self._config = config or RetrievalConfig(
             audience_allowlist=load_audience_allowlist(db, tenant_id)
         )
+        self._settings = settings
         chunks = PgChunkRepository(db, tenant_id)
         acl_repo: AclRepository = TenantAclRepository(db, tenant_id)
         backend: RecallBackend = HybridRecallBackend(
@@ -299,15 +302,27 @@ class HybridRetrievalService:
             reranker,
         )
 
+    async def _current_config(self) -> RetrievalConfig:
+        """FR-04-13：每次检索读取管理面覆盖值，修改后即时生效。"""
+        if self._settings is None:
+            return self._config
+        return await self._settings.config_for(self._tenant_id, self._config)
+
     async def retrieve(
         self, ctx: DelegationContext, query: str, *, k: int | None = None
     ) -> list[RetrievedChunk]:
-        return await self._retriever.retrieve(ctx, query, tenant_id=self._tenant_id, k=k)
+        config = await self._current_config()
+        return await self._retriever.retrieve(
+            ctx, query, tenant_id=self._tenant_id, k=k, config=config
+        )
 
     async def retrieve_with_trace(
         self, ctx: DelegationContext, query: str, *, k: int | None = None
     ) -> tuple[list[RetrievedChunk], RetrievalTrace]:
-        return await self._retriever.retrieve_with_trace(ctx, query, tenant_id=self._tenant_id, k=k)
+        config = await self._current_config()
+        return await self._retriever.retrieve_with_trace(
+            ctx, query, tenant_id=self._tenant_id, k=k, config=config
+        )
 
 
 def _metadata_allows(metadata: MetadataFilter, record: ChunkRecord) -> bool:
