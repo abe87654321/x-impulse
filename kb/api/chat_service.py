@@ -13,7 +13,7 @@ import asyncio
 import hashlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -29,6 +29,7 @@ from kb.governance.metering import InMemoryUsageMeter, UsageMeter, usage_record
 from kb.governance.rate_limit import ExtractionSignal, RateLimited, RateLimiter
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
+from kb.retrieval.query_understanding import understand_query
 
 _SESSION_SQL = """
 INSERT INTO sessions (session_id, tenant_id, principal_id, channel)
@@ -39,8 +40,8 @@ ON CONFLICT (session_id) DO UPDATE SET last_active_at = now()
 _QUERY_SQL = """
 INSERT INTO queries
     (query_id, tenant_id, session_id, principal_id, actor_id, assurance_level,
-     channel, text_hash, text_length)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     channel, text_hash, text_length, lang, intent_class)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 """
 
 _ANSWER_SQL = """
@@ -92,6 +93,7 @@ class ChatService:
         rate_limiter: RateLimiter | None = None,
         meter: UsageMeter | None = None,
         subject_indexer: SubjectIndexer | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -101,6 +103,7 @@ class ChatService:
         self._limiter = rate_limiter or RateLimiter(audit=audit)
         self._meter: UsageMeter = meter or InMemoryUsageMeter()
         self._subject_indexer = subject_indexer
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     async def ask(
         self,
@@ -111,7 +114,7 @@ class ChatService:
         session_id: str | None = None,
         channel: str = "api",
     ) -> ChatResult:
-        now = datetime.now(UTC)
+        now = self._clock()
         session = session_id or f"sess_{uuid.uuid4().hex}"
         decision = await self._limiter.check(
             ctx, tenant_id=tenant_id, channel=channel, session_id=session, now=now
@@ -123,10 +126,20 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        await self._begin_query(ctx, tenant_id, session, query_id, question, channel)
+        understanding = understand_query(question, now=now)
+        await self._begin_query(
+            ctx,
+            tenant_id,
+            session,
+            query_id,
+            question,
+            channel,
+            intent_class=understanding.intent,
+            lang=understanding.lang,
+        )
 
         started = time.monotonic()
-        result = await self._answers.answer_with_evidence(ctx, question)
+        result = await self._answers.answer_with_evidence(ctx, understanding.normalized)
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
@@ -152,7 +165,7 @@ class ChatService:
         channel: str = "api",
     ) -> AsyncIterator[ChatStreamEvent]:
         """SSE 流：逐句输出已通过引用绑定校验的句子（FR-05-12 / FR-05-05a）。"""
-        now = datetime.now(UTC)
+        now = self._clock()
         session = session_id or f"sess_{uuid.uuid4().hex}"
         decision = await self._limiter.check(
             ctx, tenant_id=tenant_id, channel=channel, session_id=session, now=now
@@ -164,9 +177,19 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        await self._begin_query(ctx, tenant_id, session, query_id, question, channel)
+        understanding = understand_query(question, now=now)
+        await self._begin_query(
+            ctx,
+            tenant_id,
+            session,
+            query_id,
+            question,
+            channel,
+            intent_class=understanding.intent,
+            lang=understanding.lang,
+        )
 
-        prepared = await self._answers.prepare_stream(ctx, question)
+        prepared = await self._answers.prepare_stream(ctx, understanding.normalized)
         signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
         if signal.alert and self._limiter.config.slowdown_seconds:
             await asyncio.sleep(self._limiter.config.slowdown_seconds)
@@ -237,6 +260,9 @@ class ChatService:
         query_id: str,
         question: str,
         channel: str,
+        *,
+        intent_class: str | None = None,
+        lang: str | None = None,
     ) -> None:
         principal_id = ctx.principal.id if ctx.principal else "anonymous"
         actor_id = ctx.actor.id if ctx.actor else None
@@ -257,6 +283,8 @@ class ChatService:
                     channel,
                     text_hash,
                     len(question),
+                    lang,
+                    intent_class,
                 )
         finally:
             await conn.close()

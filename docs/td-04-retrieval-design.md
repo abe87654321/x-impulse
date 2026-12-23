@@ -4,11 +4,11 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01、FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
-> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询理解 / 改写 / 扩展 / 诊断面板（FR-04-01/02/03/12）尚未实现，不在本文档规格内。
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询改写 / 扩展 / 诊断面板（FR-04-02/03/12）尚未实现，不在本文档规格内。
 
 ---
 
@@ -26,6 +26,37 @@ query, ctx
   → 可选重排（按证据启用）                                          -- FR-04-08
   → Top-K
 ```
+
+---
+
+## 1·5. 查询理解 / Query Understanding（FR-04-01）
+
+实现：`kb/retrieval/query_understanding.py::understand_query(question, *, now, history=())`，
+**纯函数、确定性规则**（不依赖模型；调用方显式传入 `now`，模块内不读系统时钟）。
+
+```python
+@dataclass(frozen=True)
+class QueryUnderstanding:
+    original: str
+    normalized: str                       # 时间归一化 + 指代消解后的查询
+    intent: IntentClass                   # fact|procedure|comparison|enumeration|chitchat|other
+    lang: str                             # zh|en|und
+    time_expressions: tuple[ResolvedTime, ...]
+```
+
+- **意图识别**：`chitchat`（纯问候/致谢）优先；`comparison`（对比/区别/差异/…）；
+  `procedure`（怎么/如何/步骤/流程/…）；`enumeration`（哪些/列出/清单/…）；其余非空问题为
+  `fact`；空串为 `other`。
+- **时间归一化**：相对时间替换为绝对日期 `YYYY-MM-DD` 或区间 `YYYY-MM-DD~YYYY-MM-DD`
+  （含今日共 N 天的 `最近 N 天`；`本月/上月/本周` 按自然月/周一至周日）。支持：
+  今天/昨天/前天/明天/后天/本周/这周/上周/本月/这个月/上月/上个月/今年/去年/明年、
+  `最近N天|周|个月|年`、`N天|周|个月|年前`。无法解析的串保持原样。
+- **指代消解**：提供 `history` 时取末项，剥离问句后缀得到主题词；当前问题命中
+  它/它们/这个/那个/这项/那项/前者/后者时替换首个命中。无 history 或上一轮无主题时不猜。
+  时间归一化先于指代消解（`这个月` 等不会被误当指代）。
+- **集成（ChatService）**：`ask` / `ask_stream` 先调 `understand_query(question, now=)`，
+  把 `normalized` 交给 `AnswerService`；`queries` 行写 `lang` / `intent_class` 匿名特征，
+  `raw_text` / `rewritten_text` 默认保持 NULL（FR-09-01 × FR-12-16）。审计仍用原问题哈希。
 
 ---
 
@@ -188,8 +219,9 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **查询理解/改写/扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-01/02/03/10/11/12/13）
+- **查询改写/扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-02/03/10/11/12/13）
   尚未实现，不在本文档规格内。
+- 查询理解为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，不改变答案路径。
 
 ---
 

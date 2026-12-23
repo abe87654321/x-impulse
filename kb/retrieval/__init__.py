@@ -32,6 +32,12 @@ from kb.retrieval.pg_adapters import (
     TenantAclRepository,
     load_audience_allowlist,
 )
+from kb.retrieval.query_understanding import (
+    IntentClass,
+    QueryUnderstanding,
+    ResolvedTime,
+    understand_query,
+)
 from kb.retrieval.rerank import (
     CrossEncoderReranker,
     RerankConfigError,
@@ -58,7 +64,11 @@ __all__ = [
     "HybridRecallBackend",
     "HybridRetrievalService",
     "InMemoryQueryCache",
+    "IntentClass",
     "PostgresQueryCache",
+    "QueryUnderstanding",
+    "ResolvedTime",
+    "understand_query",
     "MetadataFilter",
     "PgChunkRepository",
     "PermissionChecker",

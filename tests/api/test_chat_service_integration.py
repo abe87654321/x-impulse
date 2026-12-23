@@ -263,8 +263,7 @@ def test_chat_query_understanding_normalizes_and_records_anonymous_features():
 
         assert answers.questions == ["2026-11-24~2026-12-23的报销标准是什么？"]
         query = Database().fetch(
-            "SELECT raw_text, rewritten_text, intent_class, lang FROM queries "
-            "WHERE query_id = $1",
+            "SELECT raw_text, rewritten_text, intent_class, lang FROM queries WHERE query_id = $1",
             result.query_id,
         )[0]
         assert query["raw_text"] is None
