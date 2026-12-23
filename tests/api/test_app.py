@@ -78,6 +78,34 @@ class _FakeRetrieval:
         return [], trace
 
 
+async def test_retrieval_diagnostics_ui_page_serves_html():
+    app = create_app(_FakeService())
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/v1/retrieval/diagnostics/ui",
+        "headers": [],
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+
+    assert sent[0]["status"] == 200
+    headers = {k.decode().lower(): v.decode() for k, v in sent[0]["headers"]}
+    assert headers["content-type"].startswith("text/html")
+    html = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    text = html.decode("utf-8")
+    assert "/v1/retrieval/diagnostics" in text
+    for marker in ("rewritten", "bm25", "vector", "fused", "rerank", "results"):
+        assert marker in text
+
+
 async def test_retrieval_diagnostics_returns_trace():
     retrieval = _FakeRetrieval()
     status, payload = await _call(
