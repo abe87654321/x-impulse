@@ -10,6 +10,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import replace
 
+from kb.api.admin_app import create_admin_app
 from kb.api.app import ASGIApp, create_app
 from kb.api.chat_service import ChatService, retain_raw_questions_from_env
 from kb.audit.writer import build_audit_store_from_env
@@ -27,11 +28,27 @@ from kb.compliance.subject_index import PostgresSubjectIndexer
 from kb.database import Database, dsn_from_env
 from kb.generation.answer_service import AnswerService
 from kb.governance.content_safety import ContentSafetyService
+from kb.governance.curated_qa import CuratedQaService, PostgresCuratedQaRepository
 from kb.governance.feedback import FeedbackService, PostgresFeedbackRepository
+from kb.governance.knowledge_gaps import (
+    KnowledgeGapService,
+    PostgresKnowledgeGapRepository,
+)
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
+from kb.governance.settings_service import BackupSettingsService
 from kb.governance.settings_store import PostgresSettingsStore
+from kb.governance.system_monitor import (
+    PostgresSystemMonitorRepository,
+    SystemMonitorService,
+)
+from kb.governance.usage_analytics import (
+    PostgresUsageAnalyticsRepository,
+    UsageAnalyticsService,
+)
 from kb.identity.repository import DEFAULT_TENANT
+from kb.indexing.document_admin import DocumentAdminService
+from kb.indexing.document_rerun import SingleDocumentRerunner
 from kb.indexing.embedding import build_embedder_from_env
 from kb.indexing.raw_store import RawObjectStore, build_raw_store_from_env
 from kb.indexing.store import PostgresDocumentStore
@@ -40,6 +57,7 @@ from kb.indexing.vector_store import (
     QdrantVectorStore,
     VectorStore,
 )
+from kb.ingestion.source_registry import PostgresSourceRegistry
 from kb.retrieval.cache import build_query_cache_from_env
 from kb.retrieval.models import RetrievalConfig
 from kb.retrieval.pg_adapters import HybridRetrievalService, load_audience_allowlist
@@ -141,6 +159,43 @@ def build_chat_service_from_env(
     )
 
 
+def build_admin_app_from_env(
+    *,
+    dsn: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    document_rerunner: SingleDocumentRerunner | None = None,
+) -> ASGIApp:
+    """装配统一管理面应用（所有管理子模块挂到同一 ASGI 路由）。"""
+    env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
+    settings_store = PostgresSettingsStore(resolved_dsn)
+    audit_store = build_audit_store_from_env(resolved_dsn, env)
+    documents = DocumentAdminService(
+        resolved_dsn,
+        vector_store=build_vector_store_from_env(env),
+        query_cache=build_query_cache_from_env(resolved_dsn, env),
+        collection=env.get("KB_COLLECTION") or "kb_chunks",
+        rerunner=document_rerunner,
+    )
+    return create_admin_app(
+        sources=PostgresSourceRegistry(resolved_dsn),
+        documents=documents,
+        backup=BackupSettingsService(settings_store, audit=audit_store),
+        retrieval=RetrievalSettingsService(settings_store),
+        content_safety=ContentSafetyService(settings_store),
+        privacy=PrivacySettingsService(settings_store, audit=audit_store),
+        feedback=FeedbackService(
+            PostgresFeedbackRepository(resolved_dsn), audit=audit_store
+        ),
+        curated_qa=CuratedQaService(
+            PostgresCuratedQaRepository(resolved_dsn), audit=audit_store
+        ),
+        usage=UsageAnalyticsService(PostgresUsageAnalyticsRepository(resolved_dsn)),
+        monitor=SystemMonitorService(PostgresSystemMonitorRepository(resolved_dsn)),
+        gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
+    )
+
+
 def build_feedback_service_from_env(
     *,
     dsn: str | None = None,
@@ -230,6 +285,7 @@ def build_backup_rotation(environ: Mapping[str, str] | None = None) -> BackupRot
 
 
 __all__ = [
+    "build_admin_app_from_env",
     "build_app_from_env",
     "build_backup_rotation",
     "build_backup_rotation_for_tenant",

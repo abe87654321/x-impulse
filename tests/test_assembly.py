@@ -6,6 +6,7 @@ import pytest
 
 from kb.api.chat_service import ChatService
 from kb.assembly import (
+    build_admin_app_from_env,
     build_app_from_env,
     build_chat_service_from_env,
     build_document_erasure_service_from_env,
@@ -84,6 +85,14 @@ def test_chat_service_and_app_are_wired():
 
     assert isinstance(service, ChatService)
     assert service._subject_indexer is not None
+    assert callable(app)
+
+
+def test_admin_app_from_env_composes_all_services():
+    app = build_admin_app_from_env(
+        dsn=DSN,
+        environ={"KB_VECTOR_STORE": "memory", "KB_QUERY_CACHE": "memory"},
+    )
     assert callable(app)
 
 
