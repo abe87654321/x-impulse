@@ -160,6 +160,9 @@ def build_chat_service_from_env(
         retain_raw_questions=retain_raw_questions_from_env(env),
         privacy_settings=PrivacySettingsService(settings_store, audit=audit_store),
         content_safety=ContentSafetyService(settings_store),
+        curated_qa=CuratedQaService(
+            PostgresCuratedQaRepository(resolved_dsn), audit=audit_store
+        ),
     )
 
 

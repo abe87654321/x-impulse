@@ -70,7 +70,7 @@ class _FallbackAnswers:
         self.calls += 1
         citation = Citation(
             sentence_index=0,
-            chunk_id="chk_fallback",
+            chunk_id="",
             doc_id="doc_fallback",
             page_no=None,
             section_path=None,

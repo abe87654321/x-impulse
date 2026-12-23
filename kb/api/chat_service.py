@@ -25,7 +25,13 @@ from kb.audit.writer import AuditEvent, AuditStore
 from kb.compliance.subject_index import SubjectIndexer
 from kb.database import dsn_from_env
 from kb.generation.answer_service import AnswerService
-from kb.generation.citations import DEFAULT_REFUSAL, Answer, BoundSentence, Citation
+from kb.generation.citations import (
+    DEFAULT_REFUSAL,
+    Answer,
+    BoundSentence,
+    Citation,
+    split_sentences,
+)
 from kb.generation.content_policy import (
     ContentRule,
     apply_content_policy,
@@ -46,6 +52,7 @@ from kb.retrieval.query_understanding import understand_query
 
 if TYPE_CHECKING:
     from kb.governance.content_safety import ContentSafetyService
+    from kb.governance.curated_qa import CuratedQaRecord, CuratedQaService
     from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
 
@@ -137,6 +144,7 @@ class ChatService:
         retain_raw_questions: bool = False,
         privacy_settings: PrivacySettingsService | None = None,
         content_safety: ContentSafetyService | None = None,
+        curated_qa: CuratedQaService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -152,6 +160,7 @@ class ChatService:
         self._retain_raw_questions = retain_raw_questions
         self._privacy_settings = privacy_settings
         self._content_safety = content_safety
+        self._curated_qa = curated_qa
 
     async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
         if self._content_safety is None:
@@ -174,6 +183,13 @@ class ChatService:
                 tenant_id, default=self._retain_raw_questions
             )
         return self._retain_raw_questions
+
+    async def _match_curated(
+        self, tenant_id: str, question: str
+    ) -> CuratedQaRecord | None:
+        if self._curated_qa is None:
+            return None
+        return await self._curated_qa.match(tenant_id, question)
 
     async def _resolve_glossary(self, ctx: DelegationContext, tenant_id: str) -> Glossary:
         if self._retrieval_settings is None:
@@ -236,6 +252,37 @@ class ChatService:
             raw_text=question if retain else None,
             rewritten_text=expanded.expanded if retain else None,
         )
+
+        matched = await self._match_curated(tenant_id, question)
+        if matched is not None:
+            rules = await self._resolve_content_rules(tenant_id)
+            started = time.monotonic()
+            curated_answer = _answer_from_curated(matched)
+            answer, sensitive_hits = apply_content_policy(curated_answer, rules)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                sensitive_hits=sensitive_hits,
+                source="curated_qa",
+            )
+            return ChatResult(
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                answer=answer,
+            )
 
         generation = await self._resolve_generation_params(ctx, tenant_id)
         started = time.monotonic()
@@ -307,6 +354,81 @@ class ChatService:
             raw_text=question if retain else None,
             rewritten_text=expanded.expanded if retain else None,
         )
+
+        matched = await self._match_curated(tenant_id, question)
+        if matched is not None:
+            rules = await self._resolve_content_rules(tenant_id)
+            started = time.monotonic()
+            curated_answer = _answer_from_curated(matched)
+            sentences: list[BoundSentence] = []
+            citations: list[Citation] = []
+            sensitive_hits: list[str] = []
+            refusal_text: str | None = None
+            refusal_hit = False
+            for bound in curated_answer.sentences:
+                adjusted, sentence_refused, hits = apply_sentence_policy(bound.text, rules)
+                sensitive_hits.extend(hits)
+                if sentence_refused:
+                    refusal_hit = True
+                    refusal_text = adjusted
+                    yield ChatStreamEvent(kind="refusal", text=adjusted)
+                    break
+                new_bound = BoundSentence(
+                    sentence_index=bound.sentence_index,
+                    text=adjusted,
+                    citations=bound.citations,
+                )
+                sentences.append(new_bound)
+                citations.extend(bound.citations)
+                yield ChatStreamEvent(
+                    kind="sentence",
+                    text=adjusted,
+                    sentence_index=bound.sentence_index,
+                    citations=bound.citations,
+                )
+            if refusal_hit:
+                answer = Answer(
+                    text=refusal_text or DEFAULT_REFUSAL,
+                    sentences=(),
+                    citations=(),
+                    refused=True,
+                    refusal_reason="sensitive_content",
+                )
+            else:
+                answer = Answer(
+                    text="".join(sentence.text for sentence in sentences),
+                    sentences=tuple(sentences),
+                    citations=tuple(citations),
+                    refused=False,
+                    refusal_reason=None,
+                )
+            latency_ms = int((time.monotonic() - started) * 1000)
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                sensitive_hits=tuple(dict.fromkeys(sensitive_hits)),
+                source="curated_qa",
+            )
+            yield ChatStreamEvent(
+                kind="done",
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                refused=answer.refused,
+                citations=answer.citations,
+            )
+            return
 
         generation = await self._resolve_generation_params(ctx, tenant_id)
         rules = await self._resolve_content_rules(tenant_id)
@@ -492,8 +614,8 @@ class ChatService:
                         tenant_id,
                         answer_id,
                         citation.sentence_index,
-                        citation.chunk_id,
-                        citation.doc_id,
+                        citation.chunk_id or None,
+                        citation.doc_id or None,
                         citation.page_no,
                         citation.section_path,
                         citation.clause_no,
@@ -528,6 +650,7 @@ class ChatService:
         *,
         raw_retained: bool = False,
         sensitive_hits: Sequence[str] = (),
+        source: str = "retrieval",
     ) -> None:
         if self._audit is None:
             return
@@ -568,10 +691,70 @@ class ChatService:
                     "refused": answer.refused,
                     "citation_count": len(answer.citations),
                     "sensitive_hits": list(sensitive_hits),
+                    "source": source,
                 },
             ),
             now=datetime.now(UTC),
         )
+
+
+def _answer_from_curated(record: CuratedQaRecord) -> Answer:
+    """把精选问答记录转为可复用的答案与引用快照。"""
+    by_sentence: dict[int, list[Citation]] = {}
+    all_citations: list[Citation] = []
+    for raw in record.citations:
+        if not isinstance(raw, Mapping):
+            continue
+        sentence_index = _opt_int(raw.get("sentence_index"))
+        index = 0 if sentence_index is None else sentence_index
+        citation = Citation(
+            sentence_index=index,
+            chunk_id=str(raw.get("chunk_id") or ""),
+            doc_id=str(raw.get("doc_id") or ""),
+            page_no=_opt_int(raw.get("page_no")),
+            section_path=_opt_str(raw.get("section_path")),
+            clause_no=_opt_str(raw.get("clause_no")),
+            char_start=_opt_int(raw.get("char_start")),
+            char_end=_opt_int(raw.get("char_end")),
+            chunk_content_hash=str(raw.get("chunk_content_hash") or ""),
+            chunk_version=str(raw.get("chunk_version") or ""),
+            doc_version=str(raw.get("doc_version") or ""),
+        )
+        by_sentence.setdefault(index, []).append(citation)
+        all_citations.append(citation)
+    texts = split_sentences(record.answer_text) or [record.answer_text]
+    bounds = tuple(
+        BoundSentence(
+            sentence_index=index,
+            text=text,
+            citations=tuple(by_sentence.get(index, ())),
+        )
+        for index, text in enumerate(texts)
+    )
+    return Answer(
+        text=record.answer_text,
+        sentences=bounds,
+        citations=tuple(all_citations),
+        refused=False,
+        refusal_reason=None,
+    )
+
+
+def _opt_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _opt_str(value: object) -> str | None:
+    return None if value is None else str(value)
 
 
 def _assemble_stream_answer(
