@@ -9,9 +9,9 @@ import pytest
 from kb.audit.writer import AuditEvent
 from kb.governance.human_intervention import (
     HumanInterventionService,
+    InMemoryTakedownRepository,
     InterventionError,
     InterventionNotFound,
-    InMemoryTakedownRepository,
 )
 from kb.governance.settings_service import (
     ROLE_EMPLOYEE,

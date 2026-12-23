@@ -248,3 +248,48 @@ def test_interception_appeal_endpoint_records_audit():
         )
     )
     assert status == 400
+
+
+def test_emergency_qa_kill_switch_blocks_ask_and_stream():
+    from kb.governance.human_intervention import (
+        HumanInterventionService,
+        InMemoryTakedownRepository,
+    )
+
+    _cleanup()
+    _seed()
+    try:
+        store = InMemorySettingsStore()
+        audit = _Audit()
+        answers = _ForbiddenAnswers()
+        intervention = HumanInterventionService(
+            InMemoryTakedownRepository(), settings=store, audit=audit
+        )
+        asyncio.run(
+            intervention.set_kill_switch(
+                TENANT,
+                "医疗建议",
+                enabled=True,
+                reason="合规紧急停用",
+                actor_id="admin",
+                roles=[ROLE_SYSTEM_ADMIN],
+            )
+        )
+        service = ChatService(answers, audit=audit, human_intervention=intervention)
+        result = asyncio.run(service.ask(_ctx(), TENANT, "请给医疗建议"))
+        assert result.answer.refused is True
+        assert result.answer.refusal_reason == "qa_disabled"
+        assert answers.calls == 0
+        assert any(
+            event.action == "qa_class_disabled_blocked" and event.target_id == result.query_id
+            for event in audit.events
+        )
+
+        async def collect():  # noqa: ANN202
+            return [e async for e in service.ask_stream(_ctx(), TENANT, "医疗建议？")]
+
+        events = asyncio.run(collect())
+        assert [e.kind for e in events] == ["refusal", "done"]
+        assert events[-1].refused is True
+    finally:
+        _cleanup()

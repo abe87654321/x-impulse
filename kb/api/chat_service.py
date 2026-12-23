@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from kb.governance.ai_compliance import AiComplianceService
     from kb.governance.content_safety import ContentSafetyService
     from kb.governance.curated_qa import CuratedQaRecord, CuratedQaService
+    from kb.governance.human_intervention import HumanInterventionService
     from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
 
@@ -147,6 +148,7 @@ class ChatService:
         content_safety: ContentSafetyService | None = None,
         curated_qa: CuratedQaService | None = None,
         ai_compliance: AiComplianceService | None = None,
+        human_intervention: HumanInterventionService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -164,6 +166,7 @@ class ChatService:
         self._content_safety = content_safety
         self._curated_qa = curated_qa
         self._ai_compliance = ai_compliance
+        self._human_intervention = human_intervention
 
     async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
         if self._content_safety is None:
@@ -186,6 +189,25 @@ class ChatService:
                 tenant_id, default=self._retain_raw_questions
             )
         return self._retain_raw_questions
+
+    async def _disabled_qa(self, tenant_id: str, question: str) -> str | None:
+        if self._human_intervention is None:
+            return None
+        matched = await self._human_intervention.match_disabled_qa(tenant_id, question)
+        return None if matched is None else matched.keyword
+
+    async def _record_disabled_qa(
+        self,
+        ctx: DelegationContext,
+        tenant_id: str,
+        query_id: str,
+        keyword: str,
+    ) -> None:
+        if self._human_intervention is not None:
+            principal_id = ctx.principal.id if ctx.principal else None
+            await self._human_intervention.record_blocked(
+                tenant_id, query_id=query_id, keyword=keyword, principal_id=principal_id
+            )
 
     async def _forbidden_topic(self, tenant_id: str, question: str) -> str | None:
         if self._ai_compliance is None:
@@ -279,6 +301,39 @@ class ChatService:
             raw_text=question if retain else None,
             rewritten_text=expanded.expanded if retain else None,
         )
+
+        disabled_keyword = await self._disabled_qa(tenant_id, question)
+        if disabled_keyword is not None:
+            answer = Answer(
+                text="该类问题已被紧急停用，无法回答。",
+                sentences=(),
+                citations=(),
+                refused=True,
+                refusal_reason="qa_disabled",
+            )
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                source="qa_disabled",
+            )
+            await self._record_disabled_qa(ctx, tenant_id, query_id, disabled_keyword)
+            return ChatResult(
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                answer=answer,
+            )
 
         blocked_topic = await self._forbidden_topic(tenant_id, question)
         if blocked_topic is not None:
@@ -420,6 +475,43 @@ class ChatService:
             raw_text=question if retain else None,
             rewritten_text=expanded.expanded if retain else None,
         )
+
+        disabled_keyword = await self._disabled_qa(tenant_id, question)
+        if disabled_keyword is not None:
+            answer = Answer(
+                text="该类问题已被紧急停用，无法回答。",
+                sentences=(),
+                citations=(),
+                refused=True,
+                refusal_reason="qa_disabled",
+            )
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                source="qa_disabled",
+            )
+            await self._record_disabled_qa(ctx, tenant_id, query_id, disabled_keyword)
+            yield ChatStreamEvent(kind="refusal", text=answer.text)
+            yield ChatStreamEvent(
+                kind="done",
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                refused=True,
+                citations=(),
+            )
+            return
 
         blocked_topic = await self._forbidden_topic(tenant_id, question)
         if blocked_topic is not None:

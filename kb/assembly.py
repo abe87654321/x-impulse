@@ -44,6 +44,10 @@ from kb.governance.evaluation_ops import (
     PostgresEvaluationRepository,
 )
 from kb.governance.feedback import FeedbackService, PostgresFeedbackRepository
+from kb.governance.human_intervention import (
+    HumanInterventionService,
+    PostgresTakedownRepository,
+)
 from kb.governance.knowledge_gaps import (
     KnowledgeGapService,
     PostgresKnowledgeGapRepository,
@@ -178,6 +182,11 @@ def build_chat_service_from_env(
             PostgresCuratedQaRepository(resolved_dsn), audit=audit_store
         ),
         ai_compliance=AiComplianceService(settings_store, audit=audit_store),
+        human_intervention=HumanInterventionService(
+            PostgresTakedownRepository(resolved_dsn),
+            settings=settings_store,
+            audit=audit_store,
+        ),
     )
 
 
@@ -225,6 +234,11 @@ def build_admin_app_from_env(
         ),
         compliance=AiComplianceService(settings_store, audit=audit_store),
         explain=AnswerExplainService(PostgresAnswerExplainRepository(resolved_dsn)),
+        intervention=HumanInterventionService(
+            PostgresTakedownRepository(resolved_dsn),
+            settings=settings_store,
+            audit=audit_store,
+        ),
     )
 
 
