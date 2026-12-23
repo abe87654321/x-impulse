@@ -10,9 +10,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
+from kb.governance.tracing import add_current_span
 from kb.identity.permissions import (
     AclRow,
     DelegationContext,
@@ -216,7 +218,13 @@ class Retriever:
             query=query,
             metadata_signature=f"{flt.metadata.signature()}|{cfg.cache_signature()}",
         )
+        cache_started = time.monotonic()
         cached = await self._cache.get(tenant_id, key)
+        add_current_span(
+            "cache_lookup",
+            (time.monotonic() - cache_started) * 1000,
+            {"cache_hit": cached is not None},
+        )
         recall: HybridRecall | None = None
         if cached is not None:
             cache_hit = True
@@ -226,9 +234,21 @@ class Retriever:
             candidates, recall = await self._recall_and_fuse(query, flt, fetch_k, cfg)
             await self._cache.put(tenant_id, key, tuple(c.record.chunk_id for c in candidates))
 
+        revalidate_started = time.monotonic()
         approved, rejected = await self._revalidate(ctx, candidates, memberships, fetch_k)
+        add_current_span(
+            "permission_revalidate",
+            (time.monotonic() - revalidate_started) * 1000,
+            {"approved": len(approved), "rejected": rejected},
+        )
         if cfg.rerank_enabled and self._reranker is not None and approved:
+            rerank_started = time.monotonic()
             final = await self._reranker.rerank(query, approved, limit=top_k)
+            add_current_span(
+                "rerank",
+                (time.monotonic() - rerank_started) * 1000,
+                {"approved": len(approved), "final": len(final)},
+            )
         else:
             final = approved[:top_k]
 
@@ -250,13 +270,25 @@ class Retriever:
         self, query: str, flt: RecallFilter, fetch_k: int, cfg: RetrievalConfig
     ) -> tuple[list[RetrievedChunk], HybridRecall]:
         limit = max(fetch_k * cfg.overfetch, fetch_k)
+        recall_started = time.monotonic()
         recall = await self._backend.search(query, limit=limit, recall_filter=flt)
+        add_current_span(
+            "bm25_vector_recall",
+            (time.monotonic() - recall_started) * 1000,
+            {"limit": limit, "bm25": len(recall.bm25), "vector": len(recall.vector)},
+        )
+        fusion_started = time.monotonic()
         fused = fuse(recall, cfg)
         candidates = [
             RetrievedChunk(record=scored.record, score=scored.score)
             for scored in fused
             if scored.score >= cfg.min_score
         ]
+        add_current_span(
+            "fusion",
+            (time.monotonic() - fusion_started) * 1000,
+            {"candidates": len(candidates)},
+        )
         return candidates, recall
 
     async def _load_cached(

@@ -13,6 +13,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
@@ -35,6 +36,27 @@ REQUIRED_LOG_FIELDS = (
     "citation_count",
     "evidence_count",
 )
+
+
+_CURRENT_TRACE: ContextVar[QueryTrace | None] = ContextVar(
+    "kb_query_trace", default=None
+)
+
+
+def set_current_trace(trace: QueryTrace | None) -> Token[QueryTrace | None]:
+    return _CURRENT_TRACE.set(trace)
+
+
+def reset_current_trace(token: Token[QueryTrace | None]) -> None:
+    _CURRENT_TRACE.reset(token)
+
+
+def add_current_span(
+    name: str, duration_ms: float, attributes: Mapping[str, object] | None = None
+) -> None:
+    trace = _CURRENT_TRACE.get()
+    if trace is not None:
+        trace.add_span(name, duration_ms, attributes)
 
 
 class StructuredLogError(ValueError):
@@ -430,6 +452,9 @@ class TraceQueryService:
 
 __all__ = [
     "REQUIRED_LOG_FIELDS",
+    "add_current_span",
+    "reset_current_trace",
+    "set_current_trace",
     "InMemoryTraceStore",
     "PostgresTraceStore",
     "QueryTrace",

@@ -25,3 +25,10 @@
 
 - 新增迁移 `0008_query_traces.sql`（表数 34）；payload 不存提问原文。
 - span 目前覆盖 rewrite / retrieve_generate / persist 等应用层阶段；检索内部召回/重排细粒度需进一步在 HybridRetriever 埋点。
+
+## 补充：FR-15-02 检索/生成细粒度 span
+
+- 新增 `set_current_trace/reset_current_trace/add_current_span`（contextvar 传递当前请求 trace）。
+- `Retriever` 增加 `cache_lookup`、`bm25_vector_recall`、`fusion`、`permission_revalidate`、`rerank` span；
+  `AnswerService` 增加 `retrieval`、`generation`、`citation_binding` span。
+- 测试：`tests/retrieval/test_retrieval_tracing.py`（2 条通过）。

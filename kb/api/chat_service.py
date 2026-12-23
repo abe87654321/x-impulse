@@ -45,6 +45,7 @@ from kb.generation.params import (
 )
 from kb.governance.metering import InMemoryUsageMeter, UsageMeter, usage_record
 from kb.governance.rate_limit import ExtractionSignal, RateLimited, RateLimiter
+from kb.governance.tracing import reset_current_trace, set_current_trace
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
 from kb.retrieval.query_expansion import Glossary, expand_query
@@ -456,10 +457,13 @@ class ChatService:
         started = time.monotonic()
         retrieve_started = time.monotonic()
         token = set_generation_params(generation)
+        trace_token = set_current_trace(trace) if trace is not None else None
         try:
             result = await self._answers.answer_with_evidence(ctx, expanded.expanded)
         finally:
             reset_generation_params(token)
+            if trace_token is not None:
+                reset_current_trace(trace_token)
         if trace is not None:
             trace.add_span(
                 "retrieve_generate",
@@ -706,6 +710,7 @@ class ChatService:
         generation = await self._resolve_generation_params(ctx, tenant_id)
         rules = await self._resolve_content_rules(tenant_id)
         token = set_generation_params(generation)
+        trace_token = set_current_trace(trace) if trace is not None else None
         try:
             retrieve_started = time.monotonic()
             prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
@@ -813,6 +818,8 @@ class ChatService:
             )
         finally:
             reset_generation_params(token)
+            if trace_token is not None:
+                reset_current_trace(trace_token)
 
     async def _index_answer(self, tenant_id: str, answer_id: str, answer: Answer) -> None:
         if self._subject_indexer is None:

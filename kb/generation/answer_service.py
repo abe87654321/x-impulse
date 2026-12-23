@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -17,6 +18,7 @@ from kb.generation.citations import (
     Generator,
     StreamEvent,
 )
+from kb.governance.tracing import add_current_span
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
 from kb.retrieval.pg_adapters import HybridRetrievalService
@@ -76,16 +78,41 @@ class AnswerService:
 
     async def answer_with_evidence(self, ctx: DelegationContext, question: str) -> AnswerResult:
         """同 `answer`，但把召回证据一并带回，供调用方做抽取检测（FR-16-02）。"""
+        retrieval_started = time.monotonic()
         evidence = tuple(await self._retriever.search(ctx, question))
+        add_current_span(
+            "retrieval",
+            (time.monotonic() - retrieval_started) * 1000,
+            {"evidence_count": len(evidence)},
+        )
         binder = CitationBinder(evidence, refusal_text=self._refusal_text)
         if not evidence:
             return AnswerResult(answer=binder.bind(""), evidence=evidence)
+        generation_started = time.monotonic()
         raw = await self._generator.generate(question, evidence)
-        return AnswerResult(answer=binder.bind(raw), evidence=evidence)
+        add_current_span(
+            "generation",
+            (time.monotonic() - generation_started) * 1000,
+            {"evidence_count": len(evidence)},
+        )
+        binding_started = time.monotonic()
+        answer = binder.bind(raw)
+        add_current_span(
+            "citation_binding",
+            (time.monotonic() - binding_started) * 1000,
+            {"citation_count": len(answer.citations)},
+        )
+        return AnswerResult(answer=answer, evidence=evidence)
 
     async def prepare_stream(self, ctx: DelegationContext, question: str) -> PreparedStream:
         """先完成召回，再返回可与引用绑定并行的模型 token 流。"""
+        retrieval_started = time.monotonic()
         evidence = tuple(await self._retriever.search(ctx, question))
+        add_current_span(
+            "retrieval",
+            (time.monotonic() - retrieval_started) * 1000,
+            {"evidence_count": len(evidence), "stream": True},
+        )
         binder = CitationBinder(evidence, refusal_text=self._refusal_text)
         if not evidence:
             return PreparedStream(evidence=evidence, events=binder.bind_stream(_empty()))
@@ -95,14 +122,25 @@ class AnswerService:
     async def _token_stream(
         self, question: str, evidence: Sequence[RetrievedChunk]
     ) -> AsyncIterator[str]:
+        started = time.monotonic()
         stream = getattr(self._generator, "generate_stream", None)
         if callable(stream):
             async for token in stream(question, evidence):
                 yield token
+            add_current_span(
+                "generation",
+                (time.monotonic() - started) * 1000,
+                {"evidence_count": len(evidence), "stream": True},
+            )
             return
         # 模型适配器不支持流式时退化为整段输出；引用绑定仍逐句校验，
         # 但首字延迟由整段生成长度决定，部署时应优先使用流式适配器。
         yield await self._generator.generate(question, evidence)
+        add_current_span(
+            "generation",
+            (time.monotonic() - started) * 1000,
+            {"evidence_count": len(evidence), "stream": True},
+        )
 
 
 async def _empty() -> AsyncIterator[str]:
