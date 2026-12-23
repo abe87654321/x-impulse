@@ -2,20 +2,23 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T01:45:02+00:00 |
-| HEAD | `1233c3d4cefd`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T04:23:09+00:00 |
+| HEAD | `efbc87c71b70`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`325 passed, 2 skipped, 24 deselected`（0.75s，无需数据库） |
+| 单元测试 | 实跑：`326 passed, 2 skipped, 25 deselected`（0.81s，无需数据库） |
+| 集成测试 | 实跑：`25 passed, 328 deselected`（14.47s，`make up` 后） |
 
 ## 1. 手头这一步
 
-- **目标**：在 `kb/assembly.py` 补检索服务装配，让 `KB_QUERY_CACHE=postgres` 真正进入检索路径（目前 `HybridRetrievalService` 未显式注入时仍默认 `InMemoryQueryCache`）
-- **验收**：`make test-unit` 全绿；PostgresQueryCache 集成测试需先应用 `migrations/0003_query_cache.sql`（`make up` 会自动 migrate）
-- **进度**：本次会话无开发，仅三件事：
-  1. `.gitignore` 加入 `.codegraph/`（提交 `1233c3d`，尚未推送）
-  2. 建了 codegraph 本地索引（150 文件 / 3049 节点，`.codegraph/` 已被忽略），MCP 可用
-  3. 确认远端已同步到 `a316b1a`——上一检查点的"待补推 business/ 与文档提交"已由用户手动完成
-  未推送提交仅 `1233c3d` + 本 ck-save 提交。
+- **已完成（efbc87c）**：`kb/assembly.py` 新增 `build_hybrid_retrieval_service_from_env` —— 接入
+  `KB_QUERY_CACHE`（memory/postgres）、`KB_VECTOR_STORE`、`KB_EMBEDDER`、`KB_COLLECTION`，
+  检索缓存与删除链路现在共用同一配置入口。单元测试 `tests/test_assembly.py` 覆盖 memory/postgres 两分支；
+  集成测试 `tests/retrieval/test_hybrid_integration.py` 验证召回结果确实写入 `query_cache` 表。
+- **开发环境变更（同一提交）**：宿主机 5432 被 OpenFoundry 的 compose-postgres-1 占用，本机
+  docker-compose 改用本地镜像 `postgres:17-alpine`，宿主机端口 **5433**；同步改了 `Makefile`
+  （test-int / schema-check）、`kb/database.py` 的 `DEFAULT_DSN`、`tests/test_assembly.py` 的 DSN 常量。
+  数据库已 `make up` 并应用 0002/0003 迁移，容器 `x-impulse-postgres-1`、`x-impulse-qdrant-1` 在跑。
+- **下一步候选**：检索链路剩余缺口——见第 4、5 节。
 
 ## 2. 试过并否决的
 
@@ -41,23 +44,24 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（仅 1233c3d + 本 ck-save 两个提交未推；opencode.json 里 git push 是 deny，须在终端手动跑；ssh 已认证通过）
+# 1. 推送（efbc87c + 本 ck-save 提交未推；git push 在 opencode.json 是 deny，须终端手动跑）
 git push origin master
-
-# 2. 起数据库与向量库并应用迁移（集成测试前置）
-make up
-
-# 3. 确认集成环境
-DATABASE_URL=postgresql://kb:dev@localhost/kb .venv/bin/pytest -m integration -q
-
-# 4. 开始实现：kb/assembly.py 检索服务装配（见第 1 节）
 ```
 
-改动前先读：`kb/assembly.py`、`kb/retrieval/pg_adapters.py`、`kb/retrieval/cache.py`。
+- 检索装配已交付；后续候选项（需先与用户确认做哪个）：
+  1. 补 TD-01/TD-02/TD-03 对 PRD v1.7 **FR-04-17 双深度召回基线**与**融合权重默认取向**的同步——
+     做完整检索链路验收前的文档前置（见第 5 节）。
+  2. `build_hybrid_retrieval_service_from_env` 尚未接 `build_reranker_from_env`：
+     `KB_RERANK_ENABLED` 与 `RetrievalConfig.rerank_enabled` 的装配口径待定（重排默认关闭，开启须同时生效）。
 
 ## 5. 本次会话未解决的疑问
 
+- `mypy kb/retrieval/pg_adapters.py` 报既有错误：`kb.retrieval.retriever` 未显式导出 `QueryCache`（非本次引入）。
+- `ruff check .` 有 3 条既有的 import 排序错误（`tests/contract/helpers.py`、`tests/contract/test_connector.py`、
+  `tests/permission/test_vectors.py`），均非本次改动文件。
+- 本机未装 `psql` 客户端，`make schema-check` 会在宿主 shell 失败；用
+  `docker exec x-impulse-postgres-1 psql -U kb -d kb -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"`
+  验证得 31，与 TD-01 一致。
 - `mypy kb/retrieval/retriever.py` 有 2 条既有 rerank 类型错误（非最近一轮引入），改动该文件前决定是否一并修。
-- 本机未配全局 git `user.name`/`user.email`，只在本仓库设了 local 配置；本机再 `git init` 新仓库会提交失败。
-- 本机 `.venv` 已建（dev 组，不含 ML 组）；docker 服务未启动，集成测试未跑。
-- 承自 10-28 检查点（可从 `git log -p .kb/checkpoint.md` 找回原文）：TD-01/TD-02/TD-03 尚未同步 PRD v1.7 的 **FR-04-17 双深度召回基线**与**融合权重默认取向**，无对应技术设计条目。做检索链路（开发顺序第 6 步）前需要补；本次的 assembly 装配只是第 6 步的一小块，不阻塞它。
+- 承自 10-28 检查点（可从 `git log -p .kb/checkpoint.md` 找回原文）：TD-01/TD-02/TD-03 尚未同步 PRD v1.7 的
+  **FR-04-17 双深度召回基线**与**融合权重默认取向**，无对应技术设计条目。做检索链路验收前需要补。
