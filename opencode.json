@@ -30,7 +30,7 @@
 
       "rm *": "deny",
       "rm -rf*": "deny",
-      "git push*": "deny",
+      "git push*": "ask",
       "git reset --hard*": "deny",
       "git checkout .": "deny",
       "docker compose down -v*": "deny",
