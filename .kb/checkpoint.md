@@ -2,42 +2,40 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T13:43:13+00:00 |
-| HEAD | `c3664fcf28f9`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T13:51:19+00:00 |
+| HEAD | `65f26ab18241`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`495 passed, 2 skipped, 63 deselected`（1.16s，无需数据库） |
-| 集成测试 | 实跑：`63 passed, 497 deselected`（36.85s，`make up` 后；已应用迁移 0004~0009） |
+| 单元测试 | 实跑：`500 passed, 2 skipped, 63 deselected`（1.02s，无需数据库） |
+| 集成测试 | 实跑：`63 passed, 502 deselected`（36.17s，`make up` 后；已应用迁移 0004~0010） |
 
 ## 1. 手头这一步
 
-- **FR-10-04 线上抽检**（`318019a`）：
-  - 迁移 `0009_online_review.sql` 新增 `online_review_samples`（表数 35；Makefile/CI/progress 同步）。
-  - `kb/governance/online_review.py`：可配抽检比例 `evaluation.online_sample_rate`，
-    answer_id 哈希确定性抽样、待评审/已评审状态、1~5 分评分与备注、重复评审拒绝、审计；
-    管理面 `/admin/review/*`；`ChatService._persist_answer` 持久化后触发抽样（异常不影响答案）。
-- **FR-15-02 检索内部细粒度 span**（`32ceeb1`）：
-  - `kb/governance/tracing.py` 增加 contextvar `set_current_trace/reset_current_trace/add_current_span`。
-  - `Retriever` 增加 `cache_lookup` / `bm25_vector_recall` / `fusion` / `permission_revalidate` /
-    `rerank` span；`AnswerService` 增加 `retrieval` / `generation` / `citation_binding` span；
-    `ChatService` 在检索生成调用期间绑定当前 trace context。测试 `tests/retrieval/test_retrieval_tracing.py`。
-- **FR-07 用户端与接入渠道（部分）**（`c3664fc`）：
-  - `kb/api/portal_ui.py`：`/`、`/portal` 响应式单页 UI（中英切换、历史、收藏、Markdown 导出、提问）；
-  - `kb/api/channels.py` + app 路由：`POST /v1/channels/{wecom|dingtalk|slack}/webhook`
-    payload 解析并复用 `ChatService.ask`；
-  - `POST /v1/retrieval` 开放检索 API（需 `x-principal-id`，走 `ChatService.enforce_rate_limit`）；
-  - `kb/api/answer_access.py` + `GET /v1/answers/{answer_id}`：答案/引用查询与分享权限（提问人或管理员角色）；
-  - TDD 证据 `docs/tdd-fr07-channels.md`；`docs/progress.md` 更新为 495 单测 / 63 集成。
+- **FR-07 剩余增强**（`65f26ab`）：
+  - 迁移 `migrations/0010_user_favorites.sql` 新增 `user_favorites`（表数 36；Makefile/CI 同步）。
+  - `kb/api/user_library.py`：服务端收藏（校验答案提问人或管理角色）与历史
+    （原文仅按留存策略展示），`GET/POST /v1/favorites`、`DELETE /v1/favorites/{id}`、
+    `GET /v1/history`。
+  - `kb/api/sidebar_ui.py`：`GET /sidebar` 坐席侧边栏嵌入组件。
+  - `kb/api/channel_outbound.py`：WeCom/DingTalk/Slack 主动回推 sender，
+    `build_channel_senders_from_env`（`KB_WECOM_WEBHOOK_URL` / `KB_DINGTALK_WEBHOOK_URL` /
+    `KB_SLACK_BOT_TOKEN` / `KB_SLACK_API_BASE`）；webhook 响应新增 `reply_sent/reply_error`，
+    未配置 sender 不伪造发送。
+  - `kb/api/session_export.py`：`GET /v1/sessions/{id}/export?format=markdown|html`，
+    校验会话所有权/管理角色；HTML 可浏览器打印为 PDF。
+  - `kb/api/app.py`、`kb/assembly.py` 已接入上述服务；TDD 证据
+    `docs/tdd-fr07-remaining.md`；`.kb/decisions.md` 新增 A-42；`docs/progress.md` 更新为
+    500 单测 / 63 集成 / 36 表。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| 抽检用 `random.random()` | 同 answer 重复调用结果不稳定、难复现；改为 `sha256(tenant+answer_id)` 确定性分桶且唯一索引防重复 |
-| 细粒度 span 直接传参穿过 retriever | 会污染核心检索接口签名；改为 contextvar 传递当前请求 trace，未设置 trace 时零副作用 |
-| 门户历史/收藏新建服务端表 | 当前用户端无登录体系（网关注入身份），历史/收藏用浏览器 localStorage；分享权限由服务端 `/v1/answers/{id}` 校验 |
-| IM webhook 直接假装已接入平台 API | 无真实平台凭据/回调；先提供 payload 解析与应用内应答入口，未伪造外部发送 |
+| 服务端历史默认存提问原文 | 违反 FR-12-16 默认不留存；历史接口只在 `raw_text` 已留存时返回原文，否则显示“未留存”占位 |
+| 渠道 webhook 未配置凭据时假装已回推 | 会误导；`reply_sent` 明确 false，配置 sender 后才发送并返回结果 |
+| 引入 PDF 渲染库输出 PDF | 当前无依赖、中文字体依赖重；实现 Markdown + 可打印 HTML，由浏览器打印生成 PDF |
+| 收藏不校验权限 | 会允许收藏他人答案；通过答案 owner + 管理角色校验 |
 
-（更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-41 的结论在 `.kb/decisions.md`。）
+（更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-42 的结论在 `.kb/decisions.md`。）
 
 ## 3. 卡住的决策
 
@@ -56,13 +54,12 @@ git push origin master
 .venv/bin/pytest -m integration -q
 ```
 
-- FR-07 剩余可选增强：真实企业微信/钉钉/Slack 主动回推 API + 凭据；坐席侧边栏嵌入组件；
-  服务端历史/收藏持久化（当前 localStorage）；更多导出格式（PDF）。
-- FR-14-10（P2）按用户要求暂不做。
-- 其余：PRD Phase 2/3 项与 Q-16 阻塞项。
+- 剩余可选：IM 渠道签名校验与真实平台凭据联调；侧边栏与门户前端 E2E；
+  FR-10-04/FR-07 新表 Postgres 集成测试补充；FR-14-10（P2）按用户要求暂不做；
+  PRD 其余 Phase 2/3 项与 Q-16 阻塞项。
 
 ## 5. 本次会话未解决的疑问
 
-- IM 渠道未实现签名校验/主动回推平台 API（当前为入站 webhook 解析与应用内应答）。
-- 门户 Web UI 为单页静态 HTML，无独立前端工程与自动化浏览器 E2E。
-- 生产环境需应用迁移 `0004`~`0009`。
+- 本轮新增的 `user_favorites`、会话导出仓库仅做了 API/单元测试，未补 Postgres 集成测试。
+- 渠道主动回推仅实现 sender 与响应状态，未做平台签名校验。
+- 生产环境需应用迁移 `0004`~`0010`。
