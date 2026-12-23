@@ -150,7 +150,14 @@ def load_eval_cases(db: Database, *, tenant_id: str, set_id: str) -> list[Evalua
         EvaluationCase(
             case_id=str(row["case_id"]),
             question=str(row["question"]),
-            expected_chunk_ids=frozenset(str(cid) for cid in row["expected_chunk_ids"]),
+            expected_chunk_ids=frozenset(
+                str(cid)
+                for cid in (
+                    row["expected_chunk_ids"]
+                    if isinstance(row["expected_chunk_ids"], (list, tuple, set, frozenset))
+                    else ()
+                )
+            ),
         )
         for row in rows
     ]

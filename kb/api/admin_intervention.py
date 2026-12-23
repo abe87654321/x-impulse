@@ -81,9 +81,9 @@ def create_admin_intervention_app(service: HumanInterventionService) -> ASGIApp:
                     return
                 switches = await service.set_kill_switch(
                     tenant_id,
-                    body["keyword"],  # type: ignore[arg-type]
-                    enabled=body["enabled"],  # type: ignore[arg-type]
-                    reason=body["reason"],  # type: ignore[arg-type]
+                    body["keyword"],
+                    enabled=body["enabled"],
+                    reason=body["reason"],
                     actor_id=principal,
                     roles=roles,
                 )

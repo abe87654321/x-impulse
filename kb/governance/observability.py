@@ -217,7 +217,7 @@ class ObservabilityService:
         raw = stored.get(ALERT_RULES_KEY)
         if raw is None:
             return AlertRules()
-        return _parse_rules(raw)  # type: ignore[arg-type]
+        return _parse_rules(raw)
 
     async def update_rules(
         self,

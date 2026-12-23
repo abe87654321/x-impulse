@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -127,7 +127,7 @@ def _detect_lang(question: str) -> str:
 
 
 def _resolve_time(expression: str, today: date) -> tuple[date, date] | None:
-    fixed = {
+    fixed: dict[str, Callable[[date], tuple[date, date] | None]] = {
         "今天": lambda d: (d, d),
         "昨天": lambda d: (d - timedelta(days=1), d - timedelta(days=1)),
         "昨日": lambda d: (d - timedelta(days=1), d - timedelta(days=1)),

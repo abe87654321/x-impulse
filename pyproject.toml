@@ -74,3 +74,7 @@ disallow_any_explicit = true
 [[tool.mypy.overrides]]
 module = "asyncpg"
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "sentence_transformers.*"
+ignore_missing_imports = true

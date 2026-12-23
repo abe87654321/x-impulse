@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from typing import Any, cast
 
 from kb.generation.params import GenerationParams
 from kb.governance.settings_service import (
@@ -59,7 +60,9 @@ def apply_retrieval_overrides(
         if key in {GLOSSARY_KEY, GENERATION_TEMPERATURE_KEY, GENERATION_MAX_TOKENS_KEY}:
             continue
         if key == AUTHORITATIVE_DOCS_KEY:
-            changes["authoritative_doc_ids"] = frozenset(_normalize_value(key, value))
+            changes["authoritative_doc_ids"] = frozenset(
+                cast(Sequence[str], _normalize_value(key, value))
+            )
         elif key == FUSION_KEY:
             changes["fusion"] = _normalize_value(key, value)
         elif key == BM25_WEIGHT_KEY:
@@ -73,7 +76,7 @@ def apply_retrieval_overrides(
         else:
             raise RetrievalSettingsError(f"未知检索设置：{key}")
     try:
-        return replace(base, **changes)
+        return replace(base, **cast(dict[str, Any], changes))
     except ValueError as exc:
         raise RetrievalSettingsError(str(exc)) from exc
 
@@ -116,7 +119,7 @@ class RetrievalSettingsService:
         if raw is None:
             return default if default is not None else Glossary(entries=())
         try:
-            return glossary_from_mapping(raw)
+            return glossary_from_mapping(cast(Mapping[str, object], raw))
         except ValueError as exc:
             raise RetrievalSettingsError(str(exc)) from exc
 

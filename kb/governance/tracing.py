@@ -85,7 +85,7 @@ class Span:
         attrs = data.get("attributes")
         return cls(
             name=str(data.get("name", "")),
-            duration_ms=float(data.get("duration_ms", 0.0)),
+            duration_ms=float(str(data.get("duration_ms", 0.0) or 0.0)),
             attributes=dict(attrs) if isinstance(attrs, Mapping) else {},
         )
 
@@ -185,8 +185,8 @@ class QueryTrace:
             outcome=str(data.get("outcome", "unknown")),
             refusal_reason=_opt_str(data.get("refusal_reason")),
             source=str(data.get("source", "retrieval")),
-            citation_count=int(data.get("citation_count", 0) or 0),
-            evidence_count=int(data.get("evidence_count", 0) or 0),
+            citation_count=int(str(data.get("citation_count", 0) or 0)),
+            evidence_count=int(str(data.get("evidence_count", 0) or 0)),
         )
 
     def to_otlp(self) -> dict[str, object]:

@@ -14,7 +14,7 @@ import os
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from kb.retrieval.models import ScoredChunk
+from kb.retrieval.models import RetrievedChunk
 
 
 class RerankConfigError(Exception):
@@ -25,8 +25,8 @@ class Reranker(Protocol):
     model_version: str
 
     async def rerank(
-        self, query: str, candidates: Sequence[ScoredChunk], *, limit: int
-    ) -> list[ScoredChunk]: ...
+        self, query: str, candidates: Sequence[RetrievedChunk], *, limit: int
+    ) -> list[RetrievedChunk]: ...
 
 
 class CrossEncoderReranker:
@@ -45,8 +45,8 @@ class CrossEncoderReranker:
         self.model_version = model
 
     async def rerank(
-        self, query: str, candidates: Sequence[ScoredChunk], *, limit: int
-    ) -> list[ScoredChunk]:
+        self, query: str, candidates: Sequence[RetrievedChunk], *, limit: int
+    ) -> list[RetrievedChunk]:
         if not candidates:
             return []
         pairs = [(query, candidate.record.content) for candidate in candidates]
@@ -57,7 +57,7 @@ class CrossEncoderReranker:
             reverse=True,
         )
         return [
-            ScoredChunk(record=candidate.record, score=float(score))
+            RetrievedChunk(record=candidate.record, score=float(score))
             for candidate, score in ranked[:limit]
         ]
 

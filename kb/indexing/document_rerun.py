@@ -62,7 +62,7 @@ async def _find_ref(connector: Connector, external_id: str) -> DocumentRef | Non
 async def _resolve[T](value: T | Awaitable[T]) -> T:
     if inspect.isawaitable(value):
         return await cast(Awaitable[T], value)
-    return cast(T, value)
+    return value
 
 
 __all__ = [

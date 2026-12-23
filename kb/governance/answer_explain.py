@@ -118,7 +118,7 @@ class PostgresAnswerExplainRepository:
             "ttft_ms": None if row["ttft_ms"] is None else int(row["ttft_ms"]),
             "created_at": _iso(row["created_at"]),
         }
-        query = {
+        query: dict[str, object] = {
             "query_id": str(row["query_id"]),
             "session_id": str(row["session_id"]),
             "principal_id": str(row["principal_id"]),
@@ -137,7 +137,7 @@ class PostgresAnswerExplainRepository:
             ),
             "created_at": _iso(row["query_created_at"]),
         }
-        citations = tuple(
+        citations: tuple[dict[str, object], ...] = tuple(
             {
                 "citation_id": str(item["citation_id"]),
                 "sentence_index": int(item["sentence_index"]),
@@ -160,7 +160,7 @@ class PostgresAnswerExplainRepository:
             }
             for item in citation_rows
         )
-        audit_events = tuple(
+        audit_events: tuple[dict[str, object], ...] = tuple(
             {
                 "ts": _iso(item["ts"]),
                 "category": str(item["category"]),

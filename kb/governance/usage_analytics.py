@@ -259,14 +259,14 @@ class PostgresUsageAnalyticsRepository:
 def _metrics_from_row(row: Mapping[str, object]) -> UsageMetrics:
     latency = row["avg_latency_ms"]
     return UsageMetrics(
-        questions=int(row["questions"] or 0),
-        active_users=int(row["active_users"] or 0),
-        answered=int(row["answered"] or 0),
-        refused=int(row["refused"] or 0),
-        downvotes=int(row["downvotes"] or 0),
-        upvotes=int(row["upvotes"] or 0),
-        expert_consultations=int(row["expert_consultations"] or 0),
-        avg_latency_ms=None if latency is None else float(latency),
+        questions=int(str(row["questions"] or 0)),
+        active_users=int(str(row["active_users"] or 0)),
+        answered=int(str(row["answered"] or 0)),
+        refused=int(str(row["refused"] or 0)),
+        downvotes=int(str(row["downvotes"] or 0)),
+        upvotes=int(str(row["upvotes"] or 0)),
+        expert_consultations=int(str(row["expert_consultations"] or 0)),
+        avg_latency_ms=None if latency is None else float(str(latency)),
     )
 
 

@@ -9,8 +9,10 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import replace
+from typing import cast
 
 from kb.api.admin_app import create_admin_app
+from kb.api.admin_sources import SourceRegistryLike
 from kb.api.answer_access import AnswerAccessService, PostgresAnswerAccessRepository
 from kb.api.app import ASGIApp, create_app
 from kb.api.channel_outbound import build_channel_senders_from_env
@@ -250,7 +252,7 @@ def build_admin_app_from_env(
         rerunner=document_rerunner,
     )
     return create_admin_app(
-        sources=PostgresSourceRegistry(resolved_dsn),
+        sources=cast(SourceRegistryLike, PostgresSourceRegistry(resolved_dsn)),
         documents=documents,
         backup=BackupSettingsService(settings_store, audit=audit_store),
         retrieval=RetrievalSettingsService(settings_store),

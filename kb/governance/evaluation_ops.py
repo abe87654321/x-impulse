@@ -404,16 +404,25 @@ def _to_case(row: asyncpg.Record) -> EvalCaseRecord:
 
 
 def _to_run(row: asyncpg.Record) -> EvalRunRecord:
-    results = _decode_json(row["results"]) or []
+    results_raw = _decode_json(row["results"]) or []
+    params_raw = _decode_json(row["params"]) or {}
+    metrics_raw = _decode_json(row["metrics"]) or {}
+    results = [
+        dict(item)
+        for item in (results_raw if isinstance(results_raw, list) else [])
+        if isinstance(item, Mapping)
+    ]
+    params = dict(params_raw) if isinstance(params_raw, Mapping) else {}
+    metrics = dict(metrics_raw) if isinstance(metrics_raw, Mapping) else {}
     return EvalRunRecord(
         run_id=str(row["run_id"]),
         tenant_id=str(row["tenant_id"]),
         set_id=str(row["set_id"]),
         set_version=str(row["set_version"]),
         label=str(row["label"]),
-        params=dict(_decode_json(row["params"]) or {}),  # type: ignore[arg-type]
-        metrics=dict(_decode_json(row["metrics"]) or {}),  # type: ignore[arg-type]
-        results=tuple(dict(item) for item in results if isinstance(item, Mapping)),
+        params=params,
+        metrics=metrics,
+        results=tuple(results),
         created_at=row["created_at"],
     )
 
@@ -637,8 +646,8 @@ class EvaluationService:
         deltas: dict[str, float] = {}
         regressions: list[str] = []
         for key in _METRIC_KEYS:
-            before = float(baseline.metrics.get(key, 0.0))
-            after = float(candidate.metrics.get(key, 0.0))
+            before = float(str(baseline.metrics.get(key, 0.0) or 0.0))
+            after = float(str(candidate.metrics.get(key, 0.0) or 0.0))
             delta = round(after - before, 6)
             deltas[key] = delta
             if key in {"hit_rate", "citation_correct_rate"} and delta < -max_drop:

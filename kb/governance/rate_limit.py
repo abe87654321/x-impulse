@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 from kb.audit.writer import AuditEvent, AuditStore
 from kb.identity.permissions import DelegationContext
@@ -85,7 +85,7 @@ class RateLimitConfig:
                 values[name] = int(raw)
             elif isinstance(current, float):
                 values[name] = float(raw)
-        return cls(**values)
+        return cls(**cast(dict[str, Any], values))
 
 
 @dataclass(frozen=True)

@@ -66,7 +66,7 @@ def create_admin_retrieval_app(service: RetrievalSettingsService) -> ASGIApp:
                     tenant_id,
                     updates,
                     updated_by=principal,
-                    rollout_percent=rollout_percent,  # type: ignore[arg-type]
+                    rollout_percent=rollout_percent,
                 )
                 staged = await service.staged_for(roles, tenant_id)
                 await _json(send, 200, {"values": values, "staged": staged})

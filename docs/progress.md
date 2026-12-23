@@ -120,8 +120,8 @@
 
 **代码/环境小债**
 
-- `mypy kb/retrieval/pg_adapters.py`：`kb.retrieval.retriever` 未显式导出 `QueryCache`（既有）
-- `ruff check .` 有 3 条既有 import 排序告警（`tests/contract/helpers.py`、`tests/contract/test_connector.py`、`tests/permission/test_vectors.py`）
+- `mypy kb` 全量通过（141 源文件，0 error）
+- `ruff check .` 全量通过（含既有测试 import 排序已修复）
 - 本机未装 `psql` 客户端，`make schema-check` 在宿主 shell 失败（可用 `docker exec x-impulse-postgres-1 psql ...` 验证表数 36）
 
 ## 五、下一步候选（按建议顺序）

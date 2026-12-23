@@ -14,7 +14,7 @@ import hashlib
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -526,7 +526,7 @@ class ChatService:
         session_id: str | None = None,
         channel: str = "api",
         history: Sequence[str] = (),
-    ) -> AsyncIterator[ChatStreamEvent]:
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
         """SSE 流：逐句输出已通过引用绑定校验的句子（FR-05-12 / FR-05-05a）。"""
         now = self._clock()
         session = session_id or f"sess_{uuid.uuid4().hex}"
@@ -645,17 +645,17 @@ class ChatService:
             rules = await self._resolve_content_rules(tenant_id)
             started = time.monotonic()
             curated_answer = _answer_from_curated(matched)
-            sentences: list[BoundSentence] = []
-            citations: list[Citation] = []
-            sensitive_hits: list[str] = []
-            refusal_text: str | None = None
+            curated_sentences: list[BoundSentence] = []
+            curated_citations: list[Citation] = []
+            curated_sensitive_hits: list[str] = []
+            curated_refusal_text: str | None = None
             refusal_hit = False
             for bound in curated_answer.sentences:
                 adjusted, sentence_refused, hits = apply_sentence_policy(bound.text, rules)
-                sensitive_hits.extend(hits)
+                curated_sensitive_hits.extend(hits)
                 if sentence_refused:
                     refusal_hit = True
-                    refusal_text = adjusted
+                    curated_refusal_text = adjusted
                     yield ChatStreamEvent(kind="refusal", text=adjusted)
                     break
                 new_bound = BoundSentence(
@@ -663,8 +663,8 @@ class ChatService:
                     text=adjusted,
                     citations=bound.citations,
                 )
-                sentences.append(new_bound)
-                citations.extend(bound.citations)
+                curated_sentences.append(new_bound)
+                curated_citations.extend(bound.citations)
                 yield ChatStreamEvent(
                     kind="sentence",
                     text=adjusted,
@@ -673,7 +673,7 @@ class ChatService:
                 )
             if refusal_hit:
                 answer = Answer(
-                    text=refusal_text or DEFAULT_REFUSAL,
+                    text=curated_refusal_text or DEFAULT_REFUSAL,
                     sentences=(),
                     citations=(),
                     refused=True,
@@ -681,9 +681,9 @@ class ChatService:
                 )
             else:
                 answer = Answer(
-                    text="".join(sentence.text for sentence in sentences),
-                    sentences=tuple(sentences),
-                    citations=tuple(citations),
+                    text="".join(sentence.text for sentence in curated_sentences),
+                    sentences=tuple(curated_sentences),
+                    citations=tuple(curated_citations),
                     refused=False,
                     refusal_reason=None,
                 )
@@ -693,7 +693,7 @@ class ChatService:
                 yield ChatStreamEvent(
                     kind="sentence",
                     text=label,
-                    sentence_index=len(sentences),
+                    sentence_index=len(curated_sentences),
                     citations=(),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
@@ -711,7 +711,7 @@ class ChatService:
                 answer_id,
                 answer,
                 raw_retained=retain,
-                sensitive_hits=tuple(dict.fromkeys(sensitive_hits)),
+                sensitive_hits=tuple(dict.fromkeys(curated_sensitive_hits)),
                 source="curated_qa",
             )
             await self._finish_trace(trace, answer, source="curated_qa")

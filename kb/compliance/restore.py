@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -80,7 +80,7 @@ class RestoreGuard:
         suppression: SuppressionChecker,
         *,
         tenant_id: str,
-        subject_hasher=None,
+        subject_hasher: Callable[[str], str] | None = None,
         key_authority: KeyStateAuthority | None = None,
     ) -> None:
         if key_authority is not None and subject_hasher is None:

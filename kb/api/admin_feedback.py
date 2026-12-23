@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs
 
 from kb.governance.feedback import (
@@ -93,8 +93,8 @@ def create_admin_feedback_app(
                 query = _query(scope)
                 status = _first(query, "status")
                 rating = _int_param(query, "rating", None)
-                limit = _int_param(query, "limit", 100)
-                offset = _int_param(query, "offset", 0)
+                limit = cast(int, _int_param(query, "limit", 100))
+                offset = cast(int, _int_param(query, "offset", 0))
                 records = await service.list(
                     tenant_id, status=status, rating=rating, limit=limit, offset=offset
                 )

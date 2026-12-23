@@ -11,7 +11,7 @@ payload 时，每个片段各用其主体 DEK 加密 —— 不能整段多密�
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 _TOKEN_RE = re.compile(r"\[enc:v1:([0-9a-f]{64}):([A-Za-z0-9+/=]+)\]")
@@ -35,13 +35,15 @@ async def protect_payload(
     *,
     tenant_id: str,
     key_manager: FieldKeyManager | None,
-    subject_hasher,
+    subject_hasher: Callable[[str], str] | None,
 ) -> dict[str, object]:
     """返回可 JSON 序列化的副本；PII 片段替换为密文标记。"""
     if key_manager is None:
         if contains_pii(payload):
             raise AuditPayloadError("审计 payload 含 PII 但未配置加密，拒绝明文写入")
         return dict(payload)
+    if subject_hasher is None:
+        raise AuditPayloadError("审计 payload 加密需要 subject_hasher")
     protected = await _protect_value(dict(payload), tenant_id, key_manager, subject_hasher)
     assert isinstance(protected, dict)
     return protected
@@ -67,7 +69,7 @@ async def _protect_value(
     value: object,
     tenant_id: str,
     key_manager: FieldKeyManager,
-    subject_hasher,
+    subject_hasher: Callable[[str], str],
 ) -> object:
     if isinstance(value, str):
         return await _protect_text(value, tenant_id, key_manager, subject_hasher)
@@ -87,7 +89,7 @@ async def _protect_text(
     text: str,
     tenant_id: str,
     key_manager: FieldKeyManager,
-    subject_hasher,
+    subject_hasher: Callable[[str], str],
 ) -> str:
     from kb.compliance.pii import detect_pii_spans
 

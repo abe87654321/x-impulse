@@ -23,7 +23,7 @@ from kb.identity.permissions import AclRow, DelegationContext, ScopeLevel, build
 from kb.indexing.embedding import Embedder
 from kb.indexing.vector_store import VectorStore
 from kb.retrieval.bm25 import rank as bm25_rank
-from kb.retrieval.cache import InMemoryQueryCache
+from kb.retrieval.cache import InMemoryQueryCache, QueryCache
 from kb.retrieval.diagnostics import RetrievalTrace
 from kb.retrieval.models import (
     ChunkRecord,
@@ -38,7 +38,6 @@ from kb.retrieval.rerank import Reranker
 from kb.retrieval.retriever import (
     AclPermissionChecker,
     AclRepository,
-    QueryCache,
     RecallBackend,
     Retriever,
 )

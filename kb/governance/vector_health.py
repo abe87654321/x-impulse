@@ -111,7 +111,7 @@ class QdrantVectorHealthProbe:
             )
         optimizer_raw = result.get("optimizer_status")
         if isinstance(optimizer_raw, dict):
-            optimizer = str(optimizer_raw.get("status", optimizer_raw))
+            optimizer: str | None = str(optimizer_raw.get("status", optimizer_raw))
         else:
             optimizer = None if optimizer_raw is None else str(optimizer_raw)
         shard_count = cluster.get("shard_count")

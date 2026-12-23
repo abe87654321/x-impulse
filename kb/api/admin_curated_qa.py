@@ -110,13 +110,18 @@ def create_admin_curated_qa_app(
                 if not isinstance(owner_id, str):
                     await _json(send, 400, {"error": "invalid_request"})
                     return
+                question_pattern = body.get("question_pattern")
+                answer_text = body.get("answer_text")
+                if not isinstance(question_pattern, str) or not isinstance(answer_text, str):
+                    await _json(send, 400, {"error": "invalid_request"})
+                    return
                 record = await service.create(
                     tenant_id,
-                    question_pattern=body.get("question_pattern"),  # type: ignore[arg-type]
-                    answer_text=body.get("answer_text"),  # type: ignore[arg-type]
+                    question_pattern=question_pattern,
+                    answer_text=answer_text,
                     owner_id=owner_id,
                     citations=citations,
-                    effective_until=body.get("effective_until"),  # type: ignore[arg-type]
+                    effective_until=body.get("effective_until"),
                     actor_id=principal,
                 )
                 await _json(send, 201, {"qa": record.to_dict()})

@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 import asyncpg
 
@@ -405,11 +405,11 @@ class CuratedQaService:
             updates["owner_id"] = _require_text(changes["owner_id"], "owner_id")
         if "effective_until" in changes:
             updates["effective_until"] = _parse_effective_until(
-                changes["effective_until"]  # type: ignore[arg-type]
+                changes["effective_until"]
             )
         if content_changed:
             updates["review_state"] = "needs_review"
-        updated = replace(existing, **updates)
+        updated = replace(existing, **cast(dict[str, Any], updates))
         saved = await self._repo.save(updated)
         if saved is None:
             raise CuratedQaNotFoundError(qa_id)

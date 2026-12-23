@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import pytest
+
 from kb.ingestion.contract import (
     DeletionDetection,
     IncrementalMode,

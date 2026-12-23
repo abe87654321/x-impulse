@@ -165,25 +165,30 @@ class OperationsDashboardService:
             top_n=top_n,
             low_confidence_threshold=low_confidence_threshold,
         )
-        answers = int(raw.get("answers", 0))
-        samples = int(raw.get("confidence_samples", 0))
+        answers = int(str(raw.get("answers", 0) or 0))
+        samples = int(str(raw.get("confidence_samples", 0) or 0))
         metrics = {
             "answers": answers,
-            "empty_answer_rate": _rate(int(raw.get("empty_answers", 0)), answers),
+            "empty_answer_rate": _rate(int(str(raw.get("empty_answers", 0) or 0)), answers),
             "low_confidence_ratio": _rate(
-                int(raw.get("low_confidence_answers", 0)), samples
+                int(str(raw.get("low_confidence_answers", 0) or 0)), samples
             ),
-            "downvote_rate": _rate(int(raw.get("downvoted_answers", 0)), answers),
+            "downvote_rate": _rate(
+                int(str(raw.get("downvoted_answers", 0) or 0)), answers
+            ),
         }
         blind_spots: list[object] = []
         if self._gaps is not None:
             gap_report = await self._gaps.report(  # type: ignore[attr-defined]
                 tenant_id, start=since, min_count=1, limit=top_n
             )
-            blind_spots = list(gap_report.to_dict().get("gaps", []))
+            gaps_value = gap_report.to_dict().get("gaps", [])
+            blind_spots = list(gaps_value) if isinstance(gaps_value, list) else []
+        failures_value = raw.get("retrieval_failures", [])
+        failures = list(failures_value) if isinstance(failures_value, list) else []
         return {
             "metrics": metrics,
-            "retrieval_failures": list(raw.get("retrieval_failures", [])),
+            "retrieval_failures": failures,
             "blind_spots": blind_spots,
             "filters": {
                 "from": since.isoformat(),

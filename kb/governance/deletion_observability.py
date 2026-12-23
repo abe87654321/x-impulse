@@ -139,8 +139,9 @@ class PostgresDeletionObservabilityRepository:
             )
             for row in location_rows
         )
-        recent = tuple(
-            {
+        recent_list: list[dict[str, object]] = []
+        for row in request_rows:
+            item: dict[str, object] = {
                 "request_id": str(row["request_id"]),
                 "trigger_type": str(row["trigger_type"]),
                 "state": str(row["state"]),
@@ -148,8 +149,8 @@ class PostgresDeletionObservabilityRepository:
                 "deadline_at": _iso(row["deadline_at"]),
                 "completed_at": _iso(row["completed_at"]),
             }
-            for row in request_rows
-        )
+            recent_list.append(item)
+        recent = tuple(recent_list)
         return DeletionObservabilityReport(
             locations=locations,
             recent_requests=recent,

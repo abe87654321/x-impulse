@@ -208,7 +208,7 @@ class PostgresSystemMonitorRepository:
             value = await conn.fetchval("SELECT 1")
         finally:
             await conn.close()
-        return value == 1
+        return bool(value == 1)
 
     async def queue_stats(self, tenant_id: str, since: datetime) -> QueueStats:
         conn = await asyncpg.connect(self._dsn)
