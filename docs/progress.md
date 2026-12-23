@@ -9,7 +9,7 @@
 | 项 | 现状 |
 | --- | --- |
 | 单元测试 | `511 passed, 2 skipped`（无需数据库） |
-| 集成测试 | `68 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
+| 集成测试 | `70 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
 | 数据库 | 33 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
 | 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
 | 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计、deployment 部署清单 |
@@ -106,6 +106,8 @@
 - FR-16-05 运行时门禁（RuntimeIndexingGate 并发租约/查询容量探测/lease 释放）
 - 渠道本地 HTTP 传输测试 + 冒烟工具 `kb/channel_smoke.py` + 门户 Chromium 浏览器 E2E
 - 覆盖率工具接入（组合覆盖率 88%）与部署自检 `kb/deploy_check.py` + `docs/deployment.md`
+- FR-16-05 多副本共享并发租约 `PostgresSlotLeaseBackend`（advisory lock）
+- 门户/侧边栏 Chromium 点击交互 E2E（真实点击提问并断言回答/引用渲染）
 
 ## 四、卡点与已知问题
 

@@ -28,7 +28,7 @@ DATABASE_URL=postgresql://kb:dev@localhost:5433/kb .venv/bin/python -m kb.deploy
   - 所有管理面单页与 API 通过 `/admin`、`/admin/ui` 导航；`/metrics` 暴露 Prometheus
 - 索引流水线（自行装配时）必须注入：
   - `authorization=PostgresSourceAuthorizationChecker(...)`（FR-14-05 未授权阻断）
-  - `index_gate=RuntimeIndexingGate(ResourceIsolationService(PostgresSettingsStore(...)), query_probe=SystemLoadQueryCapacityProbe())`
+  - `index_gate=RuntimeIndexingGate(ResourceIsolationService(PostgresSettingsStore(...)), query_probe=SystemLoadQueryCapacityProbe(), slot_backend=PostgresSlotLeaseBackend())`（多副本共享并发租约用 advisory lock；单副本可省略 slot_backend）
   - `audit=...`（抑制命中写 security 审计）
 - 渠道：`KB_WECOM_WEBHOOK_URL` / `KB_WECOM_TOKEN`、`KB_DINGTALK_WEBHOOK_URL` /
   `KB_DINGTALK_SECRET`、`KB_SLACK_BOT_TOKEN` / `KB_SLACK_SIGNING_SECRET` / `KB_SLACK_API_BASE`。

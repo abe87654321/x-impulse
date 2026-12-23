@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
+import asyncpg
+
+from kb.database import dsn_from_env
 from kb.governance.resource_isolation import (
     IndexAdmissionDecision,
     IndexingLease,
@@ -38,16 +41,62 @@ class SystemLoadQueryCapacityProbe:
         return round(min(100.0, max(0.0, sample.load_per_core * 100)), 2)
 
 
+class SharedLeaseBackend(Protocol):
+    async def try_acquire(
+        self, tenant_id: str, max_slots: int
+    ) -> Callable[[], Awaitable[None]] | None: ...
+
+
+class PostgresSlotLeaseBackend:
+    """多副本共享并发租约：用 PostgreSQL advisory lock 占 slot。"""
+
+    def __init__(self, dsn: str | None = None) -> None:
+        self._dsn = dsn or dsn_from_env()
+
+    async def try_acquire(
+        self, tenant_id: str, max_slots: int
+    ) -> Callable[[], Awaitable[None]] | None:
+        conn = await asyncpg.connect(self._dsn)
+        for slot in range(max(1, max_slots)):
+            try:
+                acquired = await conn.fetchval(
+                    "SELECT pg_try_advisory_lock(hashtext($1), $2)",
+                    f"kb_index:{tenant_id}",
+                    slot,
+                )
+            except Exception:  # noqa: BLE001 - 连接异常时归还连接并视为不可用
+                await conn.close()
+                raise
+            if acquired:
+                async def _release(
+                    connection: asyncpg.Connection = conn,
+                    key: str = f"kb_index:{tenant_id}",
+                    slot_id: int = slot,
+                ) -> None:
+                    try:
+                        await connection.fetchval(
+                            "SELECT pg_advisory_unlock(hashtext($1), $2)", key, slot_id
+                        )
+                    finally:
+                        await connection.close()
+
+                return _release
+        await conn.close()
+        return None
+
+
 class RuntimeIndexingGate:
     def __init__(
         self,
         policy_service: ResourceIsolationService,
         *,
         query_probe: QueryCapacityProbe,
+        slot_backend: SharedLeaseBackend | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._policy_service = policy_service
         self._query_probe = query_probe
+        self._slot_backend = slot_backend
         self._clock = clock or (lambda: datetime.now(UTC))
         self._active: dict[str, int] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -80,6 +129,16 @@ class RuntimeIndexingGate:
             decision = await self.admit(tenant_id, source_id, now=now)
             if not decision.allowed or decision.reason == "isolation_disabled":
                 return IndexingLease(decision)
+            if self._slot_backend is not None:
+                policy = await self._policy_service.policy_for(tenant_id)
+                release_shared = await self._slot_backend.try_acquire(
+                    tenant_id, policy.max_index_concurrency
+                )
+                if release_shared is None:
+                    return IndexingLease(
+                        IndexAdmissionDecision(False, "max_index_concurrency")
+                    )
+                return IndexingLease(decision, release_shared)
             self._active[tenant_id] = self._active.get(tenant_id, 0) + 1
 
         async def _release() -> None:
@@ -91,7 +150,9 @@ class RuntimeIndexingGate:
 
 
 __all__ = [
+    "PostgresSlotLeaseBackend",
     "QueryCapacityProbe",
     "RuntimeIndexingGate",
+    "SharedLeaseBackend",
     "SystemLoadQueryCapacityProbe",
 ]

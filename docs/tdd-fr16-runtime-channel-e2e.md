@@ -21,3 +21,12 @@
 
 - 命令：`coverage run -m pytest -m "not integration"` + `coverage run -a -m pytest -m integration`
 - 结果：**88%**（12801 statements / 1490 miss）；24 文件 100% 覆盖。
+
+## 补充：多副本并发租约与浏览器点击 E2E
+
+- `PostgresSlotLeaseBackend` 用 PostgreSQL advisory lock 尝试 slot 0..max-1，跨多个
+  `RuntimeIndexingGate` 实例验证互斥与释放；集成测试
+  `tests/governance/test_index_runtime_integration.py`。
+- 门户与侧边栏通过 Chromium CDP（Node 内置 WebSocket）真实点击提问，断言回答正文与引用渲染；
+  测试 `test_portal_and_sidebar_browser_ask_click_interaction`（请求等待改为轮询避免慢机抖动）。
+- 最终集成测试 `70 passed`。
