@@ -238,6 +238,43 @@ class _PiiAnswers(_Answers):
         return AnswerResult(answer=_pii_answer(), evidence=_evidence())
 
 
+class _RecordingAnswers(_Answers):
+    def __init__(self) -> None:
+        self.questions: list[str] = []
+
+    async def answer_with_evidence(self, ctx, question):  # noqa: ANN001, ANN201
+        self.questions.append(question)
+        return AnswerResult(answer=_answer(), evidence=_evidence())
+
+
+def test_chat_query_understanding_normalizes_and_records_anonymous_features():
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    fixed_now = datetime(2026, 12, 23, 4, 0, tzinfo=UTC)
+    try:
+        answers = _RecordingAnswers()
+        service = ChatService(answers, clock=lambda: fixed_now)
+        result = asyncio.run(
+            service.ask(_ctx(), TENANT, "最近30天的报销标准是什么？", session_id="sess_qu")
+        )
+
+        assert answers.questions == ["2026-11-24~2026-12-23的报销标准是什么？"]
+        query = Database().fetch(
+            "SELECT raw_text, rewritten_text, intent_class, lang FROM queries "
+            "WHERE query_id = $1",
+            result.query_id,
+        )[0]
+        assert query["raw_text"] is None
+        assert query["rewritten_text"] is None
+        assert query["intent_class"] == "fact"
+        assert query["lang"] == "zh"
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(
