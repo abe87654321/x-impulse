@@ -1,0 +1,160 @@
+"""管理面文档 API：浏览、查看 chunk、文档/知识源屏蔽（FR-08-02/08-03）。"""
+
+from __future__ import annotations
+
+import json
+
+from kb.api.admin_documents import create_admin_documents_app
+from kb.indexing.document_admin import (
+    ChunkDetail,
+    DocumentDetail,
+    DocumentNotFoundError,
+    DocumentSummary,
+)
+
+
+def _summary(doc_id: str, *, status: str = "indexed") -> DocumentSummary:
+    return DocumentSummary(
+        doc_id=doc_id,
+        tenant_id="t1",
+        source_id="src_1",
+        external_id="ext-1",
+        title="制度",
+        status=status,
+        audience="internal_only",
+        doc_type="policy",
+        department="eng",
+        version="1",
+        chunk_count=2,
+    )
+
+
+class _FakeAdmin:
+    def __init__(self) -> None:
+        self.docs = {"doc_1": _summary("doc_1")}
+
+    async def list_documents(self, tenant_id, *, source_id=None, status=None, limit=100, offset=0):  # noqa: ANN001, ANN201
+        del limit, offset
+        return [
+            doc
+            for doc in self.docs.values()
+            if doc.tenant_id == tenant_id
+            and (source_id is None or doc.source_id == source_id)
+            and (status is None or doc.status == status)
+        ]
+
+    async def get_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
+        del tenant_id
+        doc = self.docs.get(doc_id)
+        if doc is None:
+            return None
+        return DocumentDetail(
+            summary=doc,
+            chunks=(ChunkDetail(
+                chunk_id="chk_1", seq=0, content="内容", content_hash="h",
+                version=1, char_start=0, char_end=2, page_no=None,
+                section_path=None, clause_no=None,
+            ),),
+        )
+
+    async def takedown_document(self, tenant_id, doc_id):  # noqa: ANN001, ANN201
+        del tenant_id
+        if doc_id not in self.docs:
+            raise DocumentNotFoundError(doc_id)
+        self.docs[doc_id] = _summary(doc_id, status="taken_down")
+        return self.docs[doc_id]
+
+    async def takedown_source(self, tenant_id, source_id):  # noqa: ANN001, ANN201
+        del tenant_id, source_id
+        taken = [_summary(k, status="taken_down") for k in self.docs]
+        for k in self.docs:
+            self.docs[k] = _summary(k, status="taken_down")
+        return taken
+
+
+async def _call(app, method, path, *, headers=None, body=b""):
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "headers": [
+            (key.encode("latin-1"), value.encode("latin-1"))
+            for key, value in (headers or {}).items()
+        ],
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    status = sent[0]["status"]
+    payload = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, json.loads(payload)
+
+
+def _headers(**extra: str) -> dict[str, str]:
+    base = {
+        "x-principal-id": "admin",
+        "x-roles": "knowledge_admin",
+        "x-tenant-id": "t1",
+    }
+    base.update(extra)
+    return base
+
+
+async def test_admin_documents_list_detail_and_takedown():
+    app = create_admin_documents_app(_FakeAdmin())
+
+    status, payload = await _call(app, "GET", "/admin/documents", headers=_headers())
+    assert status == 200
+    assert [d["doc_id"] for d in payload["documents"]] == ["doc_1"]
+
+    status, payload = await _call(
+        app, "GET", "/admin/documents/doc_1", headers=_headers()
+    )
+    assert status == 200
+    assert payload["document"]["chunks"][0]["chunk_id"] == "chk_1"
+
+    status, payload = await _call(
+        app, "POST", "/admin/documents/doc_1/takedown", headers=_headers()
+    )
+    assert status == 200
+    assert payload["document"]["status"] == "taken_down"
+
+    status, payload = await _call(
+        app, "POST", "/admin/sources/src_1/takedown", headers=_headers()
+    )
+    assert status == 200
+    assert payload["documents"][0]["status"] == "taken_down"
+
+    status, _ = await _call(
+        app, "GET", "/admin/documents/missing", headers=_headers()
+    )
+    assert status == 404
+    status, _ = await _call(
+        app, "POST", "/admin/documents/missing/takedown", headers=_headers()
+    )
+    assert status == 404
+
+
+async def test_admin_documents_auth_and_agent_restrictions():
+    app = create_admin_documents_app(_FakeAdmin())
+
+    status, _ = await _call(app, "GET", "/admin/documents")
+    assert status == 401
+    status, _ = await _call(
+        app, "GET", "/admin/documents", headers=_headers(**{"x-roles": "employee"})
+    )
+    assert status == 403
+    status, payload = await _call(
+        app,
+        "POST",
+        "/admin/documents/doc_1/takedown",
+        headers=_headers(**{"x-actor-type": "agent"}),
+    )
+    assert status == 403
+    assert payload["error"] == "agent_execution_forbidden"
