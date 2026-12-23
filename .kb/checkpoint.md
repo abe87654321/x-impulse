@@ -2,11 +2,11 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T05:13:44+00:00 |
-| HEAD | `50612a8a474c`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T05:42:12+00:00 |
+| HEAD | `4d786d1c190c`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净（写本文件时仅 `.kb/checkpoint.md` 未提交） |
-| 单元测试 | 实跑：`397 passed, 2 skipped, 34 deselected`（0.84s，无需数据库） |
-| 集成测试 | 实跑：`34 passed`（最近一次全量 20.68s；本次仅前端 HTML 改动，单测覆盖） |
+| 单元测试 | 实跑：`401 passed, 2 skipped, 35 deselected`（0.88s，无需数据库） |
+| 集成测试 | 实跑：`35 passed, 403 deselected`（22.38s，`make up` 后） |
 
 ## 1. 手头这一步
 
@@ -26,6 +26,13 @@
 - **FR-04-12 诊断可视化面板 UI**（GREEN 50612a8）：`GET /v1/retrieval/diagnostics/ui` 单页 HTML，
   输入 principal/channel/tenant/问题/历史后调用诊断接口，渲染查询理解/改写、两路召回明细与得分、
   融合候选、拒绝计数、重排前后顺序与最终结果。TD-04 §1·7/§7 同步。
+- **FR-12-16 管理面留存开关 + 独立审计**（GREEN 4d786d1）：
+  `kb/governance/privacy_settings.py::PrivacySettingsService`（`privacy.retain_raw_questions` 存
+  `service_settings`，默认关；未设置时回退环境变量）+ `kb/api/admin_privacy.py`
+  `GET/PUT /admin/settings/privacy`（角色鉴权、agent 禁止 PUT）；开启/关闭动作写独立审计事件
+  `category=admin` / `action=retain_raw_questions_enabled|disabled`（仅状态变化时）；
+  `ChatService(privacy_settings=...)` 每请求按租户读取，`build_chat_service_from_env` 已注入。
+  TD-04 §1·6/§7 同步。
 
 ## 2. 试过并否决的
 
@@ -56,16 +63,14 @@
 ## 4. 下一步
 
 ```bash
-# 1. 推送（50612a8 + 本 ck-save；git push* 为 ask）
+# 1. 推送（4d786d1 + 本 ck-save；git push* 为 ask）
 git push origin master
 ```
 
 - 剩余候选（需先与用户确认）：
-  1. FR-12-16 改成管理面可切换开关并让「开启留存」动作本身入独立审计事件（当前为部署级环境开关，
-     审计仅在查询 payload 记 `raw_retained`）。
-  2. FR-08-11 的生成参数可视化配置部分（当前配置页只覆盖检索参数与术语表）。
-  3. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
-  4. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
+  1. FR-08-11 的生成参数可视化配置部分（当前配置页只覆盖检索参数与术语表）。
+  2. FR-04-17 真实基线测量与重排启用决策需客户评测集（Q-16 阻塞）。
+  3. FR-08 管理后台其余 P0 项（知识源/文档管理、文档屏蔽、敏感词、反馈处理、用量看板、系统监控）
      及其他 FR 模块缺口——按用户优先级选择。
 
 ## 5. 本次会话未解决的疑问
