@@ -4,11 +4,11 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~12、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~13、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
-> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。时效加权 / 权威度加权 / 参数在线调优（FR-04-10/11/13）见后续条目。
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。时效加权 / 权威度加权 / 参数在线调优（FR-04-10/11/13）见对应条目。
 
 ---
 
@@ -185,6 +185,36 @@ class RecallFilter:
 
 ---
 
+## 2·5. 参数在线调优 / Admin Settings（FR-04-13，含 FR-04-11）
+
+实现：`kb/governance/retrieval_settings.py`（`RetrievalSettingsService` /
+`apply_retrieval_overrides`）与 `kb/api/admin_retrieval.py`。覆盖值持久化在 `service_settings`
+（只存管理员显式覆盖的值，带 `version` / `updated_by`）。
+
+| setting_key | `RetrievalConfig` 字段 | 取值 |
+| --- | --- | --- |
+| `retrieval.fusion` | `fusion` | `weighted` / `rrf` |
+| `retrieval.bm25_weight` | `bm25_weight` | 数值 ≥ 0（与 vector_weight 之和 > 0） |
+| `retrieval.vector_weight` | `vector_weight` | 数值 ≥ 0 |
+| `retrieval.top_k` | `top_k` | 正整数 |
+| `retrieval.min_score` | `min_score` | 数值 ≥ 0 |
+| `retrieval.authoritative_doc_ids` | `authoritative_doc_ids` | 非空字符串列表（去重排序） |
+
+- **即时生效**：`HybridRetrievalService` 每次检索调用 `settings.config_for(tenant, base)` 合并
+  覆盖值并传给 `Retriever`（`config=` 参数）；无重启。`build_hybrid_retrieval_service_from_env`
+  默认注入 `RetrievalSettingsService(PostgresSettingsStore(dsn))`。
+- **缓存一致性**：检索缓存键包含 `RetrievalConfig.cache_signature()`
+  （fusion/权重/rrf_k/min_score/authority_weight/authoritative_doc_ids），
+  调参后不会误命中旧参数下的候选。
+- **管理 API**：`create_admin_retrieval_app(service)` 提供
+  `GET /admin/settings/retrieval` 与 `PUT /admin/settings/retrieval`（body
+  `{"updates": {...}}`）。身份取 `x-principal-id` + `x-roles` + `x-tenant-id`；写角色沿用
+  设置项默认（system_admin / implementation_consultant），读角色 system_admin /
+  security_auditor / implementation_consultant；`x-actor-type: agent` 的 PUT 返回 403
+  （A-13 / NG-4）；未知键或非法值返回 400。
+
+---
+
 ## 3. 检索缓存（FR-04-14a / A-14 / A-36）
 
 - **缓存内容**：`cache_key = sha256(tenant_id \0 query \0 metadata_signature)` → 召回候选
@@ -297,7 +327,8 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **参数在线调优**（FR-04-13）的管理面键与校验见 §2·5（扩展中）。
+- **管理面可视化 UI / 灰度发布**（FR-08-11）与**术语表管理界面**（FR-08-04）未包含：
+  当前只提供参数/术语表的配置入口与 API。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
 - 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。

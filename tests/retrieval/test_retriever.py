@@ -33,6 +33,18 @@ def _retriever(records, permissions, *, config=None, cache=None) -> Retriever:
     )
 
 
+async def test_retrieve_accepts_per_call_config_override():
+    records = [make_record("c_a", doc_id="doc_a"), make_record("c_b", doc_id="doc_b")]
+    perms = MapPermissions({"alice": frozenset({"doc_a", "doc_b"})})
+    r = _retriever(records, perms)
+
+    both = await r.retrieve(make_ctx(), "q", tenant_id="t1")
+    one = await r.retrieve(make_ctx(), "q", tenant_id="t1", config=_config(top_k=1))
+
+    assert len(both) == 2
+    assert [x.record.chunk_id for x in one] == ["c_a"]
+
+
 async def test_permission_filter_is_pushed_to_recall_stage():
     records = [make_record("c_a", doc_id="doc_a"), make_record("c_b", doc_id="doc_b")]
     perms = MapPermissions({"alice": frozenset({"doc_a"})})

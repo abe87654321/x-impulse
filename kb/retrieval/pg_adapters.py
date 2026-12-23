@@ -16,9 +16,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from kb.database import Database
-from kb.governance.retrieval_settings import RetrievalSettingsService
 from kb.identity.permissions import AclRow, DelegationContext, ScopeLevel, build_chain, evaluate
 from kb.indexing.embedding import Embedder
 from kb.indexing.vector_store import VectorStore
@@ -42,6 +42,9 @@ from kb.retrieval.retriever import (
     RecallBackend,
     Retriever,
 )
+
+if TYPE_CHECKING:
+    from kb.governance.retrieval_settings import RetrievalSettingsService
 
 _BY_IDS_SQL = """
 SELECT

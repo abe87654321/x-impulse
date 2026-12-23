@@ -73,6 +73,32 @@ async def test_admin_retrieval_marks_authoritative_documents_and_reads_them():
     assert payload["values"] == {AUTHORITATIVE_DOCS_KEY: ["doc_a"]}
 
 
+async def test_admin_retrieval_updates_tuning_parameters():
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    app = create_admin_retrieval_app(service)
+    body = json.dumps(
+        {
+            "updates": {
+                "retrieval.bm25_weight": 0.7,
+                "retrieval.vector_weight": 0.3,
+                "retrieval.top_k": 5,
+                "retrieval.min_score": 0.1,
+            }
+        }
+    ).encode()
+
+    status, payload = await _call(
+        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
+    )
+    assert status == 200
+    assert payload["values"]["retrieval.top_k"] == 5
+    assert payload["values"]["retrieval.bm25_weight"] == 0.7
+
+    bad = json.dumps({"updates": {"retrieval.top_k": 0}}).encode()
+    status, _ = await _call(app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad)
+    assert status == 400
+
+
 async def test_admin_retrieval_rejects_non_admin_agent_and_bad_values():
     service = RetrievalSettingsService(InMemorySettingsStore())
     app = create_admin_retrieval_app(service)

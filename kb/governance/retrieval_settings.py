@@ -18,7 +18,20 @@ from kb.governance.settings_store import SettingsStore
 from kb.retrieval.models import RetrievalConfig
 
 AUTHORITATIVE_DOCS_KEY = "retrieval.authoritative_doc_ids"
-ALLOWED_SETTING_KEYS = (AUTHORITATIVE_DOCS_KEY,)
+FUSION_KEY = "retrieval.fusion"
+BM25_WEIGHT_KEY = "retrieval.bm25_weight"
+VECTOR_WEIGHT_KEY = "retrieval.vector_weight"
+TOP_K_KEY = "retrieval.top_k"
+MIN_SCORE_KEY = "retrieval.min_score"
+ALLOWED_SETTING_KEYS = (
+    AUTHORITATIVE_DOCS_KEY,
+    FUSION_KEY,
+    BM25_WEIGHT_KEY,
+    VECTOR_WEIGHT_KEY,
+    TOP_K_KEY,
+    MIN_SCORE_KEY,
+)
+_FUSION_VALUES = frozenset({"weighted", "rrf"})
 
 
 class RetrievalSettingsError(ValueError):
@@ -34,8 +47,17 @@ def apply_retrieval_overrides(
     changes: dict[str, object] = {}
     for key, value in overrides.items():
         if key == AUTHORITATIVE_DOCS_KEY:
-            doc_ids = _normalize_authoritative_docs(value)
-            changes["authoritative_doc_ids"] = frozenset(doc_ids)
+            changes["authoritative_doc_ids"] = frozenset(_normalize_value(key, value))
+        elif key == FUSION_KEY:
+            changes["fusion"] = _normalize_value(key, value)
+        elif key == BM25_WEIGHT_KEY:
+            changes["bm25_weight"] = _normalize_value(key, value)
+        elif key == VECTOR_WEIGHT_KEY:
+            changes["vector_weight"] = _normalize_value(key, value)
+        elif key == TOP_K_KEY:
+            changes["top_k"] = _normalize_value(key, value)
+        elif key == MIN_SCORE_KEY:
+            changes["min_score"] = _normalize_value(key, value)
         else:
             raise RetrievalSettingsError(f"未知检索设置：{key}")
     try:
@@ -91,16 +113,29 @@ class RetrievalSettingsService:
 
 def _normalize_value(key: str, value: object) -> object:
     if key == AUTHORITATIVE_DOCS_KEY:
-        return _normalize_authoritative_docs(value)
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) and item.strip() for item in value
+        ):
+            raise RetrievalSettingsError("authoritative_doc_ids 必须是非空字符串列表")
+        return sorted({item.strip() for item in value})
+    if key == FUSION_KEY:
+        if not isinstance(value, str) or value not in _FUSION_VALUES:
+            raise RetrievalSettingsError(f"fusion 必须是 {sorted(_FUSION_VALUES)} 之一")
+        return value
+    if key in {BM25_WEIGHT_KEY, VECTOR_WEIGHT_KEY, MIN_SCORE_KEY}:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise RetrievalSettingsError(f"{key} 必须是数值")
+        number = float(value)
+        if number < 0:
+            raise RetrievalSettingsError(f"{key} 不得为负")
+        return number
+    if key == TOP_K_KEY:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise RetrievalSettingsError("top_k 必须是正整数")
+        if value <= 0:
+            raise RetrievalSettingsError("top_k 必须 > 0")
+        return value
     raise RetrievalSettingsError(f"未知检索设置：{key}")
-
-
-def _normalize_authoritative_docs(value: object) -> list[str]:
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) and item.strip() for item in value
-    ):
-        raise RetrievalSettingsError("authoritative_doc_ids 必须是非空字符串列表")
-    return sorted({item.strip() for item in value})
 
 
 def _validation_base() -> RetrievalConfig:
@@ -110,6 +145,11 @@ def _validation_base() -> RetrievalConfig:
 __all__ = [
     "ALLOWED_SETTING_KEYS",
     "AUTHORITATIVE_DOCS_KEY",
+    "BM25_WEIGHT_KEY",
+    "FUSION_KEY",
+    "MIN_SCORE_KEY",
+    "TOP_K_KEY",
+    "VECTOR_WEIGHT_KEY",
     "RetrievalSettingsError",
     "RetrievalSettingsService",
     "apply_retrieval_overrides",

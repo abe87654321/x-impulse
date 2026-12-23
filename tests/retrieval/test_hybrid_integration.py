@@ -136,8 +136,13 @@ def test_assembled_service_uses_shared_postgres_query_cache():
     from kb.indexing.vector_index import VectorIndexer
 
     db = Database()
+    config = RetrievalConfig(
+        audience_allowlist=frozenset({"internal_only", "customer_safe"})
+    )
     cache_key = make_cache_key(
-        tenant_id=TENANT, query=QUERY, metadata_signature=MetadataFilter().signature()
+        tenant_id=TENANT,
+        query=QUERY,
+        metadata_signature=f"{MetadataFilter().signature()}|{config.cache_signature()}",
     )
     _cleanup()
     _seed_source()
@@ -163,9 +168,7 @@ def test_assembled_service_uses_shared_postgres_query_cache():
         service = build_hybrid_retrieval_service_from_env(
             tenant_id=TENANT,
             collection=COLLECTION,
-            config=RetrievalConfig(
-                audience_allowlist=frozenset({"internal_only", "customer_safe"})
-            ),
+            config=config,
             environ={"KB_EMBEDDER": "hashing", "KB_QUERY_CACHE": "postgres"},
         )
         results = asyncio.run(service.retrieve(_ctx(), QUERY, k=10))
@@ -225,6 +228,70 @@ def test_assembled_service_returns_diagnostic_trace():
         assert trace.rerank_enabled is False
         assert [hit.chunk_id for hit in trace.results] == [item.record.chunk_id for item in results]
     finally:
+        db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
+        _cleanup()
+
+
+def test_assembled_service_applies_online_settings_immediately():
+    from kb.governance.retrieval_settings import RetrievalSettingsService
+    from kb.governance.settings_service import ROLE_SYSTEM_ADMIN
+    from kb.governance.settings_store import PostgresSettingsStore
+    from kb.indexing.vector_index import VectorIndexer
+
+    db = Database()
+    _cleanup()
+    _seed_source()
+    db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
+    db.execute("DELETE FROM service_settings WHERE tenant_id = $1", TENANT)
+    try:
+        allowed = FakeDoc(DOC_OK, "量子咖啡机的报销标准与流程。")
+        embedder = HashingEmbedder(dimension=32)
+        vectors = InMemoryVectorStore()
+        pipeline = IndexingPipeline(
+            FakeConnector([allowed]),
+            _pg_store(),
+            tenant_id=TENANT,
+            source_id=SOURCE,
+            chunking=ChunkingConfig(
+                target_tokens=20, max_tokens=40, min_tokens=5, overlap_ratio=0.0
+            ),
+            vector_indexer=VectorIndexer(
+                embedder, vectors, collection=COLLECTION, vector_store_name="memory"
+            ),
+        )
+        asyncio.run(pipeline.run())
+
+        service = build_hybrid_retrieval_service_from_env(
+            tenant_id=TENANT,
+            collection=COLLECTION,
+            config=RetrievalConfig(
+                audience_allowlist=frozenset({"internal_only", "customer_safe"})
+            ),
+            environ={"KB_EMBEDDER": "hashing", "KB_QUERY_CACHE": "postgres"},
+        )
+        settings = RetrievalSettingsService(PostgresSettingsStore())
+
+        asyncio.run(
+            settings.update(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                {"retrieval.min_score": 100.0},
+                updated_by="admin",
+            )
+        )
+        assert asyncio.run(service.retrieve(_ctx(), QUERY, k=10)) == []
+
+        asyncio.run(
+            settings.update(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                {"retrieval.min_score": 0.0},
+                updated_by="admin",
+            )
+        )
+        assert asyncio.run(service.retrieve(_ctx(), QUERY, k=10))
+    finally:
+        db.execute("DELETE FROM service_settings WHERE tenant_id = $1", TENANT)
         db.execute("DELETE FROM query_cache WHERE tenant_id = $1", TENANT)
         _cleanup()
 

@@ -214,7 +214,7 @@ class Retriever:
         key = make_cache_key(
             tenant_id=tenant_id,
             query=query,
-            metadata_signature=flt.metadata.signature(),
+            metadata_signature=f"{flt.metadata.signature()}|{cfg.cache_signature()}",
         )
         cached = await self._cache.get(tenant_id, key)
         recall: HybridRecall | None = None
@@ -223,7 +223,7 @@ class Retriever:
             candidates = await self._load_cached(cached, flt)
         else:
             cache_hit = False
-            candidates, recall = await self._recall_and_fuse(query, flt, fetch_k)
+            candidates, recall = await self._recall_and_fuse(query, flt, fetch_k, cfg)
             await self._cache.put(tenant_id, key, tuple(c.record.chunk_id for c in candidates))
 
         approved, rejected = await self._revalidate(ctx, candidates, memberships, fetch_k)
@@ -247,15 +247,15 @@ class Retriever:
         return final, trace
 
     async def _recall_and_fuse(
-        self, query: str, flt: RecallFilter, fetch_k: int
+        self, query: str, flt: RecallFilter, fetch_k: int, cfg: RetrievalConfig
     ) -> tuple[list[RetrievedChunk], HybridRecall]:
-        limit = max(fetch_k * self._config.overfetch, fetch_k)
+        limit = max(fetch_k * cfg.overfetch, fetch_k)
         recall = await self._backend.search(query, limit=limit, recall_filter=flt)
-        fused = fuse(recall, self._config)
+        fused = fuse(recall, cfg)
         candidates = [
             RetrievedChunk(record=scored.record, score=scored.score)
             for scored in fused
-            if scored.score >= self._config.min_score
+            if scored.score >= cfg.min_score
         ]
         return candidates, recall
 

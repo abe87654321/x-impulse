@@ -56,3 +56,52 @@ async def test_settings_service_role_gate_and_config_for() -> None:
     config = await service.config_for("t1", _base())
     assert config.authoritative_doc_ids == frozenset({"doc_a"})
     assert (await service.config_for("other", _base())).authoritative_doc_ids == frozenset()
+
+
+def test_apply_tuning_overrides() -> None:
+    config = apply_retrieval_overrides(
+        _base(),
+        {
+            "retrieval.fusion": "rrf",
+            "retrieval.bm25_weight": 0.7,
+            "retrieval.vector_weight": 0.3,
+            "retrieval.top_k": 5,
+            "retrieval.min_score": 0.1,
+        },
+    )
+
+    assert config.fusion == "rrf"
+    assert config.bm25_weight == 0.7
+    assert config.vector_weight == 0.3
+    assert config.top_k == 5
+    assert config.min_score == 0.1
+
+
+def test_apply_tuning_overrides_rejects_invalid_values() -> None:
+    for overrides in (
+        {"retrieval.fusion": "magic"},
+        {"retrieval.top_k": 0},
+        {"retrieval.top_k": 1.5},
+        {"retrieval.top_k": True},
+        {"retrieval.bm25_weight": -0.1},
+        {"retrieval.vector_weight": "0.3"},
+        {"retrieval.min_score": -1},
+        {"retrieval.bm25_weight": 0.0, "retrieval.vector_weight": 0.0},
+    ):
+        with pytest.raises(RetrievalSettingsError):
+            apply_retrieval_overrides(_base(), overrides)
+
+
+async def test_partial_updates_merge_with_existing_overrides() -> None:
+    store = InMemorySettingsStore()
+    service = RetrievalSettingsService(store)
+    await service.update([ROLE_SYSTEM_ADMIN], "t1", {"retrieval.top_k": 5}, updated_by="a")
+    values = await service.update(
+        [ROLE_SYSTEM_ADMIN], "t1", {"retrieval.fusion": "rrf"}, updated_by="b"
+    )
+
+    assert values == {"retrieval.top_k": 5, "retrieval.fusion": "rrf"}
+    config = await service.config_for("t1", _base())
+    assert config.top_k == 5
+    assert config.fusion == "rrf"
+    assert config.bm25_weight == _base().bm25_weight

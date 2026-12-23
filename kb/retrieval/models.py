@@ -133,6 +133,14 @@ class RetrievalConfig:
     authority_weight: float = 0.2
     authoritative_doc_ids: frozenset[str] = frozenset()
 
+    def cache_signature(self) -> str:
+        """影响召回候选的配置指纹（FR-04-13）：调参后缓存键随之变化，即时生效。"""
+        docs = ",".join(sorted(self.authoritative_doc_ids))
+        return (
+            f"f={self.fusion}|bw={self.bm25_weight}|vw={self.vector_weight}"
+            f"|rk={self.rrf_k}|ms={self.min_score}|aw={self.authority_weight}|ad={docs}"
+        )
+
     def __post_init__(self) -> None:
         if not self.audience_allowlist:
             raise ValueError("audience_allowlist 不能为空：受众规则必须显式配置")
