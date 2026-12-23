@@ -30,6 +30,8 @@ class _FakeRegistry:
             trust_tier=str(kwargs.get("trust_tier", "internal")),
             audience=str(kwargs.get("audience", "internal_only")),
             status="active",
+            authorization_basis=kwargs.get("authorization_basis"),
+            usage_scope=kwargs.get("usage_scope"),
         )
         self.items[source_id] = record.to_dict()
         return record
@@ -75,6 +77,8 @@ def _record(item: dict[str, object]):
         trust_tier=str(item.get("trust_tier", "internal")),
         audience=str(item.get("audience", "internal_only")),
         status=str(item.get("status", "active")),
+        authorization_basis=item.get("authorization_basis"),
+        usage_scope=item.get("usage_scope"),
     )
 
 
@@ -121,6 +125,8 @@ async def test_admin_sources_crud_flow():
             "display_name": "Wiki",
             "sync_policy": "manual",
             "scope_rules": {"include": ["ENG"]},
+            "authorization_basis": "2026 授权书 #1",
+            "usage_scope": "内部问答",
         }
     ).encode()
 

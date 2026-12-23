@@ -55,6 +55,8 @@ _CREATE_FIELDS = frozenset(
         "scope_rules",
         "audience",
         "trust_tier",
+        "authorization_basis",
+        "usage_scope",
     }
 )
 _UPDATE_FIELDS = frozenset(
@@ -67,6 +69,8 @@ _UPDATE_FIELDS = frozenset(
         "audience",
         "trust_tier",
         "status",
+        "authorization_basis",
+        "usage_scope",
     }
 )
 

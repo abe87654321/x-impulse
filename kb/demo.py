@@ -36,6 +36,7 @@ from kb.indexing.vector_index import VectorIndexer
 from kb.indexing.vector_store import InMemoryVectorStore
 from kb.ingestion.filesystem_source import FilesystemFolderSource
 from kb.ingestion.local_folder import LocalFolderConnector
+from kb.ingestion.source_authorization import PostgresSourceAuthorizationChecker
 from kb.parsing.chunking import ChunkingConfig
 from kb.retrieval.cache import InMemoryQueryCache
 from kb.retrieval.pg_adapters import HybridRetrievalService
@@ -44,9 +45,13 @@ from kb.retrieval.pg_adapters import HybridRetrievalService
 def _seed_source(db: Database, tenant_id: str, source_id: str, display_name: str) -> None:
     db.execute(
         """
-        INSERT INTO sources (source_id, tenant_id, source_type, display_name)
-        VALUES ($1, $2, 'upload', $3)
-        ON CONFLICT (source_id) DO UPDATE SET display_name = EXCLUDED.display_name
+        INSERT INTO sources
+            (source_id, tenant_id, source_type, display_name, authorization_basis, usage_scope)
+        VALUES ($1, $2, 'upload', $3, 'demo-seed：演示数据授权', '仅限本机演示')
+        ON CONFLICT (source_id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            authorization_basis = EXCLUDED.authorization_basis,
+            usage_scope = EXCLUDED.usage_scope
         """,
         source_id,
         tenant_id,
@@ -126,6 +131,7 @@ async def run_demo(
         vector_indexer=VectorIndexer(embedder, vectors, collection=collection),
         subject_indexer=subject_indexer,
         raw_store=raw_store,
+        authorization=PostgresSourceAuthorizationChecker(),
     )
     deletion = DocumentDeletionService(
         store,

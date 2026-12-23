@@ -41,6 +41,10 @@ from kb.ingestion.contract import (
     RawDocument,
     Scope,
 )
+from kb.ingestion.source_authorization import (
+    SourceAuthorizationChecker,
+    SourceUnauthorizedError,
+)
 from kb.parsing.chunking import (
     Chunk,
     ChunkingConfig,
@@ -74,6 +78,7 @@ class IndexingPipeline:
         vector_indexer: VectorIndexer | None = None,
         subject_indexer: SubjectIndexer | None = None,
         raw_store: RawObjectStore | None = None,
+        authorization: SourceAuthorizationChecker | None = None,
     ) -> None:
         self._connector = connector
         self._store = store
@@ -86,8 +91,18 @@ class IndexingPipeline:
         self._vector_indexer = vector_indexer
         self._subject_indexer = subject_indexer
         self._raw_store = raw_store
+        self._authorization = authorization
+
+    async def _ensure_authorized(self) -> None:
+        if self._authorization is None:
+            return
+        if not await self._authorization.is_authorized(self._tenant_id, self._source_id):
+            raise SourceUnauthorizedError(
+                f"知识源 {self._source_id} 未登记授权依据，禁止进入索引"
+            )
 
     async def run(self, scope: Scope | None = None) -> IndexingStats:
+        await self._ensure_authorized()
         scanned = indexed = skipped = suppressed = failed = 0
         errors: list[str] = []
 
@@ -119,6 +134,7 @@ class IndexingPipeline:
 
         `force=True` 用于单篇重跑：跳过"内容未变"短路，强制重新切分索引。
         """
+        await self._ensure_authorized()
         try:
             if await self._suppression.is_suppressed(
                 self._tenant_id,

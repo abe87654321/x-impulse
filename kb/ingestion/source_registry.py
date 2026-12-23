@@ -53,6 +53,8 @@ class SourceRecord:
     trust_tier: str
     audience: str
     status: str
+    authorization_basis: str | None = None
+    usage_scope: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -68,35 +70,43 @@ class SourceRecord:
             "trust_tier": self.trust_tier,
             "audience": self.audience,
             "status": self.status,
+            "authorization_basis": self.authorization_basis,
+            "usage_scope": self.usage_scope,
         }
 
 
 _LIST_SQL = """
 SELECT source_id, tenant_id, source_type, display_name, config, capabilities,
-       sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status
+       sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status,
+       authorization_basis, usage_scope
 FROM sources WHERE tenant_id = $1 ORDER BY source_id
 """
 _GET_SQL = """
 SELECT source_id, tenant_id, source_type, display_name, config, capabilities,
-       sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status
+       sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status,
+       authorization_basis, usage_scope
 FROM sources WHERE tenant_id = $1 AND source_id = $2
 """
 _INSERT_SQL = """
 INSERT INTO sources
     (source_id, tenant_id, source_type, display_name, config, capabilities,
-     sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status)
-VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9::jsonb, $10, $11, 'active')
+     sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status,
+     authorization_basis, usage_scope)
+VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9::jsonb, $10, $11, 'active', $12, $13)
 RETURNING source_id, tenant_id, source_type, display_name, config, capabilities,
-          sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status
+          sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status,
+          authorization_basis, usage_scope
 """
 _UPDATE_SQL = """
 UPDATE sources
 SET display_name = $3, config = $4::jsonb, sync_policy = $5,
     sync_interval_sec = $6, scope_rules = $7::jsonb, trust_tier = $8,
-    audience = $9, status = $10, updated_at = now()
+    audience = $9, status = $10, authorization_basis = $11, usage_scope = $12,
+    updated_at = now()
 WHERE tenant_id = $1 AND source_id = $2
 RETURNING source_id, tenant_id, source_type, display_name, config, capabilities,
-          sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status
+          sync_policy, sync_interval_sec, scope_rules, trust_tier, audience, status,
+          authorization_basis, usage_scope
 """
 _DELETE_SQL = "DELETE FROM sources WHERE tenant_id = $1 AND source_id = $2"
 
@@ -148,9 +158,13 @@ class PostgresSourceRegistry:
         scope_rules: Mapping[str, object] | None = None,
         audience: str = "internal_only",
         trust_tier: str = "internal",
+        authorization_basis: str | None = None,
+        usage_scope: str | None = None,
     ) -> SourceRecord:
         if not isinstance(source_id, str) or not source_id.strip():
             raise SourceAdminError("source_id 不能为空")
+        clean_basis = _clean_optional(authorization_basis, "authorization_basis")
+        clean_scope = _clean_optional(usage_scope, "usage_scope")
         _validate_fields(
             source_type=source_type,
             display_name=display_name,
@@ -176,6 +190,8 @@ class PostgresSourceRegistry:
                     json.dumps(dict(scope_rules or {}), ensure_ascii=False),
                     trust_tier,
                     audience,
+                    clean_basis,
+                    clean_scope,
                 )
             except asyncpg.UniqueViolationError as exc:
                 raise SourceAlreadyExistsError(source_id) from exc
@@ -212,6 +228,8 @@ class PostgresSourceRegistry:
         audience: str | None = None,
         trust_tier: str | None = None,
         status: str | None = None,
+        authorization_basis: str | None = None,
+        usage_scope: str | None = None,
     ) -> SourceRecord:
         existing = await self.get(tenant_id, source_id)
         if existing is None:
@@ -225,8 +243,26 @@ class PostgresSourceRegistry:
             "audience": audience if audience is not None else existing.audience,
             "trust_tier": trust_tier if trust_tier is not None else existing.trust_tier,
             "status": status if status is not None else existing.status,
+            "authorization_basis": (
+                authorization_basis
+                if authorization_basis is not None
+                else existing.authorization_basis
+            ),
+            "usage_scope": usage_scope if usage_scope is not None else existing.usage_scope,
         }
-        _validate_fields(source_type=existing.source_type, **merged)
+        _validate_fields(
+            source_type=existing.source_type,
+            display_name=str(merged["display_name"]),
+            sync_policy=str(merged["sync_policy"]),
+            sync_interval_sec=merged["sync_interval_sec"],  # type: ignore[arg-type]
+            audience=str(merged["audience"]),
+            trust_tier=str(merged["trust_tier"]),
+            status=str(merged["status"]),
+        )
+        merged["authorization_basis"] = _clean_optional(
+            merged["authorization_basis"], "authorization_basis"
+        )
+        merged["usage_scope"] = _clean_optional(merged["usage_scope"], "usage_scope")
         merged_config = config if config is not None else existing.config
         merged_scope = scope_rules if scope_rules is not None else existing.scope_rules
         conn = await asyncpg.connect(self._dsn)
@@ -243,6 +279,8 @@ class PostgresSourceRegistry:
                 merged["trust_tier"],
                 merged["audience"],
                 merged["status"],
+                merged["authorization_basis"],
+                merged["usage_scope"],
             )
         finally:
             await conn.close()
@@ -279,7 +317,22 @@ def _to_record(row: asyncpg.Record) -> SourceRecord:
         trust_tier=str(row["trust_tier"]),
         audience=str(row["audience"]),
         status=str(row["status"]),
+        authorization_basis=(
+            None if row["authorization_basis"] is None else str(row["authorization_basis"])
+        ),
+        usage_scope=None if row["usage_scope"] is None else str(row["usage_scope"]),
     )
+
+
+def _clean_optional(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SourceAdminError(f"{name} 必须是字符串或 null")
+    cleaned = value.strip()
+    if not cleaned:
+        raise SourceAdminError(f"{name} 不能为空字符串")
+    return cleaned
 
 
 def _decode_json(value: object) -> dict[str, object]:
