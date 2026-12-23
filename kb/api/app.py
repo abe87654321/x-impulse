@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from kb.api.chat_service import ChatService, ChatStreamEvent
+from kb.governance.ai_compliance import AiComplianceError, AiComplianceService
 from kb.governance.feedback import FeedbackError, FeedbackService
 from kb.governance.observability import ObservabilityError, ObservabilityService
 from kb.governance.rate_limit import RateLimited
@@ -33,6 +34,7 @@ def create_app(
     retrieval: RetrievalTraced | None = None,
     feedback: FeedbackService | None = None,
     observability: ObservabilityService | None = None,
+    ai_compliance: AiComplianceService | None = None,
 ) -> ASGIApp:
     async def app(scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -62,6 +64,10 @@ def create_app(
 
         if method == "POST" and path == "/v1/feedback":
             await _handle_feedback(feedback, scope, receive, send)
+            return
+
+        if method == "POST" and path == "/v1/interception-appeals":
+            await _handle_interception_appeal(ai_compliance, scope, receive, send)
             return
 
         if method == "POST" and path == "/v1/retrieval/diagnostics":
@@ -197,6 +203,39 @@ async def _handle_ask_stream(
     finally:
         await stream.aclose()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _handle_interception_appeal(
+    compliance: AiComplianceService | None,
+    scope: dict[str, Any],
+    receive: Receive,
+    send: Send,
+) -> None:
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal_id = headers.get("x-principal-id")
+    if not principal_id:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    if compliance is None:
+        await _json(send, 503, {"error": "compliance_unavailable"})
+        return
+    try:
+        payload = json.loads(await _read_body(receive) or b"{}")
+        tenant_id = str(payload["tenant_id"])
+        query_id = str(payload["query_id"])
+        reason = str(payload["reason"])
+    except (KeyError, TypeError, ValueError):
+        await _json(send, 400, {"error": "invalid_request"})
+        return
+    try:
+        await compliance.submit_appeal(tenant_id, query_id, principal_id, reason)
+    except AiComplianceError as exc:
+        await _json(send, 400, {"error": "invalid_appeal", "message": str(exc)})
+        return
+    await _json(send, 200, {"status": "recorded"})
 
 
 async def _handle_feedback(

@@ -15,7 +15,7 @@ import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
@@ -51,6 +51,7 @@ from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
 
 if TYPE_CHECKING:
+    from kb.governance.ai_compliance import AiComplianceService
     from kb.governance.content_safety import ContentSafetyService
     from kb.governance.curated_qa import CuratedQaRecord, CuratedQaService
     from kb.governance.privacy_settings import PrivacySettingsService
@@ -145,6 +146,7 @@ class ChatService:
         privacy_settings: PrivacySettingsService | None = None,
         content_safety: ContentSafetyService | None = None,
         curated_qa: CuratedQaService | None = None,
+        ai_compliance: AiComplianceService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -161,6 +163,7 @@ class ChatService:
         self._privacy_settings = privacy_settings
         self._content_safety = content_safety
         self._curated_qa = curated_qa
+        self._ai_compliance = ai_compliance
 
     async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
         if self._content_safety is None:
@@ -183,6 +186,30 @@ class ChatService:
                 tenant_id, default=self._retain_raw_questions
             )
         return self._retain_raw_questions
+
+    async def _forbidden_topic(self, tenant_id: str, question: str) -> str | None:
+        if self._ai_compliance is None:
+            return None
+        return await self._ai_compliance.match_forbidden(tenant_id, question)
+
+    async def _aigc_label_text(self, tenant_id: str) -> str | None:
+        if self._ai_compliance is None:
+            return None
+        label = await self._ai_compliance.aigc_label_for(tenant_id)
+        return label.text if label.enabled else None
+
+    async def _record_forbidden(
+        self,
+        ctx: DelegationContext,
+        tenant_id: str,
+        query_id: str,
+        topic: str,
+    ) -> None:
+        if self._ai_compliance is not None:
+            principal_id = ctx.principal.id if ctx.principal else None
+            await self._ai_compliance.record_blocked(
+                tenant_id, query_id=query_id, topic=topic, principal_id=principal_id
+            )
 
     async def _match_curated(
         self, tenant_id: str, question: str
@@ -253,12 +280,48 @@ class ChatService:
             rewritten_text=expanded.expanded if retain else None,
         )
 
+        blocked_topic = await self._forbidden_topic(tenant_id, question)
+        if blocked_topic is not None:
+            answer = Answer(
+                text="该问题涉及禁止回答的话题，无法回答。",
+                sentences=(),
+                citations=(),
+                refused=True,
+                refusal_reason="forbidden_topic",
+            )
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                source="forbidden_topic",
+            )
+            await self._record_forbidden(ctx, tenant_id, query_id, blocked_topic)
+            return ChatResult(
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                answer=answer,
+            )
+
         matched = await self._match_curated(tenant_id, question)
         if matched is not None:
             rules = await self._resolve_content_rules(tenant_id)
             started = time.monotonic()
             curated_answer = _answer_from_curated(matched)
             answer, sensitive_hits = apply_content_policy(curated_answer, rules)
+            label = await self._aigc_label_text(tenant_id)
+            if label and not answer.refused:
+                answer = replace(answer, text=answer.text + "\n" + label)
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
                 tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None
@@ -296,6 +359,9 @@ class ChatService:
 
         rules = await self._resolve_content_rules(tenant_id)
         answer, sensitive_hits = apply_content_policy(result.answer, rules)
+        label = await self._aigc_label_text(tenant_id)
+        if label and not answer.refused:
+            answer = replace(answer, text=answer.text + "\n" + label)
         await self._persist_answer(tenant_id, query_id, answer_id, answer, latency_ms, ttft_ms=None)
         await self._index_answer(tenant_id, answer_id, answer)
         self._record_usage(ctx, tenant_id, answer)
@@ -355,6 +421,43 @@ class ChatService:
             rewritten_text=expanded.expanded if retain else None,
         )
 
+        blocked_topic = await self._forbidden_topic(tenant_id, question)
+        if blocked_topic is not None:
+            answer = Answer(
+                text="该问题涉及禁止回答的话题，无法回答。",
+                sentences=(),
+                citations=(),
+                refused=True,
+                refusal_reason="forbidden_topic",
+            )
+            await self._persist_answer(
+                tenant_id, query_id, answer_id, answer, 0, ttft_ms=None
+            )
+            await self._index_answer(tenant_id, answer_id, answer)
+            self._record_usage(ctx, tenant_id, answer)
+            await self._audit_events(
+                ctx,
+                tenant_id,
+                question,
+                session,
+                query_id,
+                answer_id,
+                answer,
+                raw_retained=retain,
+                source="forbidden_topic",
+            )
+            await self._record_forbidden(ctx, tenant_id, query_id, blocked_topic)
+            yield ChatStreamEvent(kind="refusal", text=answer.text)
+            yield ChatStreamEvent(
+                kind="done",
+                session_id=session,
+                query_id=query_id,
+                answer_id=answer_id,
+                refused=True,
+                citations=(),
+            )
+            return
+
         matched = await self._match_curated(tenant_id, question)
         if matched is not None:
             rules = await self._resolve_content_rules(tenant_id)
@@ -401,6 +504,15 @@ class ChatService:
                     citations=tuple(citations),
                     refused=False,
                     refusal_reason=None,
+                )
+            label = await self._aigc_label_text(tenant_id)
+            if label and not answer.refused:
+                answer = replace(answer, text=answer.text + "\n" + label)
+                yield ChatStreamEvent(
+                    kind="sentence",
+                    text=label,
+                    sentence_index=len(sentences),
+                    citations=(),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(
@@ -493,6 +605,15 @@ class ChatService:
                     sentences=sentences,
                     citations=citations,
                     refusal_text=refusal_text,
+                )
+            label = await self._aigc_label_text(tenant_id)
+            if label and not answer.refused:
+                answer = replace(answer, text=answer.text + "\n" + label)
+                yield ChatStreamEvent(
+                    kind="sentence",
+                    text=label,
+                    sentence_index=len(sentences),
+                    citations=(),
                 )
             latency_ms = int((time.monotonic() - started) * 1000)
             await self._persist_answer(

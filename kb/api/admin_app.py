@@ -11,6 +11,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from kb.api.admin_compliance import create_admin_compliance_app
 from kb.api.admin_conflicts import create_admin_conflicts_app
 from kb.api.admin_content_safety import create_admin_content_safety_app
 from kb.api.admin_curated_qa import create_admin_curated_qa_app
@@ -25,6 +26,7 @@ from kb.api.admin_retrieval import create_admin_retrieval_app
 from kb.api.admin_settings import create_admin_settings_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
 from kb.api.admin_usage import create_admin_usage_app
+from kb.governance.ai_compliance import AiComplianceService
 from kb.governance.conflict_detection import ConflictDetectionService
 from kb.governance.content_safety import ContentSafetyService
 from kb.governance.curated_qa import CuratedQaService
@@ -78,6 +80,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("conflicts", _is_prefix("/admin/conflicts")),
     ("evaluation", _is_prefix("/admin/eval")),
     ("observability", _is_prefix("/admin/observability")),
+    ("compliance", _is_prefix("/admin/compliance")),
 )
 
 
@@ -120,6 +123,7 @@ def create_admin_app(
     conflicts: ConflictDetectionService | None = None,
     evaluation: EvaluationService | None = None,
     observability: ObservabilityService | None = None,
+    compliance: AiComplianceService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -151,6 +155,8 @@ def create_admin_app(
         apps["evaluation"] = create_admin_eval_app(evaluation)
     if observability is not None:
         apps["observability"] = create_admin_observability_app(observability)
+    if compliance is not None:
+        apps["compliance"] = create_admin_compliance_app(compliance)
     return compose_admin_apps(apps)
 
 
