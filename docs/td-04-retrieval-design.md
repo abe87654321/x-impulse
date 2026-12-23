@@ -1,0 +1,202 @@
+# TD-04 检索与重排设计 / Retrieval & Rerank Design
+
+| 项 | 内容 |
+| --- | --- |
+| 编号 | TD-04 |
+| 版本 | v1.0 |
+| 上游 | PRD v1.8 FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 目标读者 | **编码 agent** |
+| 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
+
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询理解 / 改写 / 扩展 / 诊断面板（FR-04-01/02/03/12）尚未实现，不在本文档规格内。
+
+---
+
+## 1. 流水线总览 / Pipeline Overview
+
+```
+query, ctx
+  → 权限预过滤：memberships → allowed_doc_ids（TD-03 §5）
+  → RecallFilter{tenant_id, allowed_doc_ids, audience_allowlist, metadata}
+  → 两路召回：词法（BM25 近似，SQL 下推）+ 向量（向量库过滤下推）   -- FR-04-04/07/16
+  → fuse() 融合                                                     -- FR-04-05
+  → min_score 阈值过滤                                              -- FR-04-09
+  → 缓存读写（只存 chunk_id 候选）                                  -- FR-04-14a
+  → 实时权限二次校验（R-1/R-2/R-3）                                 -- FR-06-03
+  → 可选重排（按证据启用）                                          -- FR-04-08
+  → Top-K
+```
+
+---
+
+## 2. 召回与融合 / Recall & Fusion
+
+### 2.1 召回阶段过滤（FR-04-07 / FR-04-16）
+
+**必须**在召回阶段过滤，禁止先召回后遮蔽（I-3）。
+
+```python
+@dataclass(frozen=True)
+class RecallFilter:
+    tenant_id: str
+    allowed_doc_ids: frozenset[str]      # 由 TD-03 §5 的求值结果物化
+    audience_allowlist: frozenset[str]   # 来自 deployment_profiles.audience_filter
+    metadata: MetadataFilter = MetadataFilter()
+```
+
+- 两路召回都必须应用同一个 `RecallFilter`：词法腿把 `allowed_doc_ids` / `audience` / 元数据条件
+  下推 SQL（并固定 `d.status = 'indexed'`）；向量腿把 `allowed_doc_ids` 与 `audience_allowlist`
+  下推向量库，回表后再用元数据条件收敛。
+- **受众规则不得硬编码**：`audience_allowlist` 从 `deployment_profiles.audience_filter` 读取
+  （TD-01 §1）；租户未配置部署档案时直接报错，不猜默认值。
+- `MetadataFilter`（FR-04-06）：`departments` / `doc_types` / `updated_after` /
+  `exclude_expired_at`，空集合或 `None` 表示不过滤。`signature()` 给出稳定指纹用于缓存键，
+  **不包含任何权限信息**。
+- `RecallFilter.allows(record)` 还会校验 `tenant_id`、`status == 'indexed'` 与受众白名单，
+  用于缓存命中后的收敛。
+
+### 2.2 融合（FR-04-05）
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `fusion` | `"weighted"` | 可选 `"weighted"` 或 `"rrf"` |
+| `bm25_weight` | `0.65` | 稀疏腿权重 |
+| `vector_weight` | `0.35` | 稠密腿权重 |
+| `rrf_k` | `60` | 仅 RRF 使用 |
+
+> **默认取向必须偏向 BM25 一侧**（PRD FR-04-05 / 附录 E · EV-1：企业内部语料上稀疏腿通常更强）。
+> **禁止**改回「向量为主、关键词为辅」的行业惯例默认值（如 α=0.75 偏稠密）。
+> 实际权重**必须在客户自有评测集上标定后写入交付方案**；默认值只是安全起点，不是结论。
+> 权重一律从 `RetrievalConfig` 读取，不得在业务代码里硬编码。
+
+- **weighted（默认）**：每条腿按腿内最大值归一化（`score / max`，`max <= 0` 时该腿贡献为 0）
+  后加权求和；同一 chunk 在两路出现时分数相加，按总分降序。
+- **rrf**：`weight / (rrf_k + rank)`，`rank` 从 1 起；同一 chunk 两路贡献相加。
+- 融合后丢弃 `score < min_score` 的候选（FR-04-09，默认 `0.0`）；无证据进入生成层的拒答路径。
+
+---
+
+## 3. 检索缓存（FR-04-14a / A-14 / A-36）
+
+- **缓存内容**：`cache_key = sha256(tenant_id \0 query \0 metadata_signature)` → 召回候选
+  `chunk_id` 列表。**只放召回候选，绝不放已过滤结果，不按用户权限分区**（N-6 推迟 14b）。
+- **命中后必须走完整二次校验**（I-3 / FR-06-03）：`get_chunks` 取回记录 → 按当前请求的
+  `RecallFilter` 收敛 → 实时权限二次校验（R-1 不可省略；R-2 被拒候选不计入 k，继续看下一个）。
+- **写入时机**：召回 + 融合之后、二次校验之前——缓存的是未过滤候选；若由权限更宽的用户填充，
+  权限更窄的用户命中同一查询时可能少召回，**不会越权**（A-14 已接受）。
+- **定点失效**：删除链路（FR-12-04 位置 4）按 `chunk_id` 调 `invalidate_chunk(tenant_id, chunk_id)`。
+- **接口**：`QueryCache` 为 async 协议，`get` / `put` / `invalidate_chunk` / `clear` **全部显式带
+  `tenant_id`**，避免跨租户失效。
+
+| 实现 | 适用 | 存储 |
+| --- | --- | --- |
+| `InMemoryQueryCache` | 单进程开发（默认） | 进程内字典 + 反向映射 |
+| `PostgresQueryCache` | 跨副本共享（生产必须注入） | `query_cache` + `query_cache_chunks`（迁移 0003，TD-01 §12） |
+
+- **装配**：`KB_QUERY_CACHE=memory`（默认）或 `postgres`，由 `build_query_cache_from_env` 选择；
+  组合根 `build_hybrid_retrieval_service_from_env` 负责把它注入 `HybridRetrievalService`。
+  检索路径与删除链路共用同一个环境配置入口，不得一处 postgres、一处 memory。
+
+---
+
+## 4. 重排（FR-04-08 / FR-04-17 / A-17）
+
+- **默认关闭**：`RetrievalConfig.rerank_enabled = False`。`rerank_enabled=True` 但未注入
+  `Reranker` 时构造直接 `ValueError`，不静默无重排。
+- **只重排已通过权限二次校验的候选**，避免无权内容进入模型上下文。
+- **候选深度**：`rerank_top_k` 默认 50；启用时 `fetch_k = max(top_k, rerank_top_k)`，否则
+  `fetch_k = top_k`；召回深度 `limit = max(fetch_k * overfetch, fetch_k)`，`overfetch` 默认 3。
+- **启用判据**（唯一依据是 FR-04-17 的实测结果）：
+
+```python
+def decide_rerank(
+    baseline_off: RetrievalBaseline,
+    baseline_on: RetrievalBaseline | None,     # 开启重排后的同集对照
+    *,
+    min_gap: float = 0.05,
+    min_gain: float = 0.0,
+) -> RerankDecision:
+    # 判定顺序固定，不可颠倒：
+    # 1) baseline_off.gap < min_gap            → 不启用（gap_below_threshold）
+    # 2) baseline_on is None                   → 不启用（rerank_comparison_missing）
+    # 3) baseline_on.recall_small - baseline_off.recall_small <= min_gain
+    #                                          → 不启用（no_measurable_gain）
+    # 4) 否则                                   → 启用（measured_gain）
+```
+
+- **不得以「业界标准做法」为由默认开启**。开启后 recall@10 无实测提升时必须**以关闭状态交付**。
+- 重排器经 `build_reranker_from_env` 装配（`KB_RERANK_ENABLED` / `KB_RERANKER` /
+  `KB_RERANK_MODEL` / `KB_RERANK_DEVICE`）；未显式开启返回 `None`，开启但配置不全直接报错。
+- 重排模型与 Top-K 的具体默认值仍挂起 **Q-16**（需真实评测基线）。
+
+---
+
+## 5. 双深度召回基线（FR-04-17）
+
+在同一评测集上**同时**测量 `recall@10` 与 `recall@50`：
+
+```python
+async def evaluate_baseline(
+    retriever, cases, ctx, *, k_small: int = 10, k_large: int = 50
+) -> RetrievalBaseline:
+    # 每个 case 以 k = k_large 调一次检索：
+    #   hit_small += 1  若 expected_chunk_ids ∩ top_k_small 非空
+    #   hit_large += 1  若 expected_chunk_ids ∩ top_k_large 非空
+    # recall = hits / case_count；gap = recall_large - recall_small
+```
+
+- **评测集来源**：`eval_sets` / `eval_cases`（TD-01 §6），`load_eval_cases(tenant_id, set_id)`；
+  入集前强制脱敏由 `ck_eval_redacted` 保证（FR-10-07）。
+- **两个用途**：
+  1. **重排决策的唯一依据**：`gap` 大说明「召回到了但排不上去」，重排可能有益；`gap` 小说明
+     瓶颈在召回本身，重排无用甚至有害。
+  2. **知识库漂移的监测基准**，须纳入 FR-10-03 回归对比（每个版本重复测量同一基线）。
+- **基线不落库**（A-17）：schema 已冻结，不新增表；基线以 `RetrievalBaseline.to_json()`
+  输出，交给 FR-10-03 回归报告归档。
+- **阻塞项**：真实基线与重排启用结论需要客户自有评测集（Q-16）。没有客户评测集时不得给出
+  「重排已启用」的结论。
+
+---
+
+## 6. 装配与配置 / Assembly & Config
+
+组合根：`kb.assembly.build_hybrid_retrieval_service_from_env(*, dsn=None, tenant_id="default",
+collection=None, config=None, environ=None)`
+
+- `Database(dsn or dsn_from_env())`
+- 向量库：`build_vector_store_from_env` → `KB_VECTOR_STORE`（`memory` 默认 / `qdrant`）；
+  `KB_QDRANT_URL` 默认 `http://localhost:6333`
+- 嵌入器：`build_embedder_from_env` → `KB_EMBEDDER` 必填（`hashing` 仅开发/测试；
+  `sentence-transformers` 生产，`KB_EMBEDDING_MODEL` 必填）
+- 集合名：`collection` 参数 > `KB_COLLECTION` > `"kb_chunks"`
+- 缓存：`build_query_cache_from_env` → `KB_QUERY_CACHE`（`memory` 默认 / `postgres`）
+- `config` 未传入时，`audience_allowlist` 由 `load_audience_allowlist(db, tenant_id)` 从
+  `deployment_profiles` 读取；读取失败即报错。
+- 未知枚举值一律 `ValueError`，不静默回退。
+
+---
+
+## 7. 已知边界 / Known Boundaries
+
+- **BM25 是近似实现**：在应用层对候选语料打分，候选上限 `_BM25_CORPUS_LIMIT = 5000`，
+  不是倒排索引；百万级语料需改倒排表或 `tsvector` + 中文分词（A-15）。
+- **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
+  可改 `asyncio.gather`，不改变融合语义。
+- **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
+- **查询理解/改写/扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-01/02/03/10/11/12/13）
+  尚未实现，不在本文档规格内。
+
+---
+
+## 8. 交叉引用 / Cross-references
+
+| 本文档 | 上游 |
+| --- | --- |
+| §2 召回阶段过滤 | FR-04-07、I-3、TD-03 §5 |
+| §2 受众过滤 | FR-04-16、TD-01 §1 `deployment_profiles` |
+| §2 融合默认取向 | FR-04-05、PRD 附录 E · EV-1 |
+| §3 检索缓存 | FR-04-14a、A-14、A-36、迁移 `0003_query_cache.sql` |
+| §4 重排条件启用 | FR-04-08、A-17、Q-16 |
+| §5 双深度召回基线 | FR-04-17、TD-01 §6 `eval_sets`/`eval_cases`、FR-10-03 |
+| §6 阈值 | FR-04-09 |
+| 权限求值算法 | TD-03 §3 / §3.5 / §5 |

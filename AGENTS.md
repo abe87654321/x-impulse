@@ -82,6 +82,7 @@ I-10 身份：禁止运行时隐式降级保证等级。校验失败即拒绝，
 | 建表 / 改表结构 / 写迁移 | `docs/td-01-database-schema.md` | 全文；新表必过 §10 六问清单 |
 | 写连接器 | `docs/td-02-connector-contract.md` | §1 接口、§2 能力声明、§4 ACL 映射、§7 契约测试 |
 | 碰权限 / ACL / 委派 | `docs/td-03-permission-evaluation.md` | §3 算法、§7 测试向量（必读） |
+| 碰检索 / 融合 / 重排 / 召回基线 | `docs/td-04-retrieval-design.md` | §2 融合默认、§4 重排判据、§5 双深度基线 |
 | 做删除链路 | `docs/fr-12-04-cascading-erasure-design.md` | §5 十处、§6 加密擦除、§7 抑制清单 |
 | 查某条需求的确切措辞 | `docs/prd.md` | **只读该 FR 所在的那一行**，不要通读 |
 

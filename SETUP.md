@@ -36,7 +36,8 @@
 | --- | --- | --- |
 | `td-01-database-schema.md` | 建表 / 改表结构 / 写迁移 | ~620 |
 | `td-02-connector-contract.md` | 写连接器 | ~400 |
-| `td-03-permission-evaluation.md` | 碰权限、ACL、委派 | ~430 |
+| `td-03-permission-evaluation.md` | 碰权限、ACL、委派 | ~530 |
+| `td-04-retrieval-design.md` | 碰检索、融合、重排、召回基线 | ~200 |
 | `fr-12-04-cascading-erasure-design.md` | 做删除链路 | ~650 |
 | `prd.md` | **只查单条 FR 的确切措辞**，不要通读 | ~1200 |
 | `architecture-positioning.md` | 需要背景时；第 4~6 章是 Phase 3 内容，本期不看 | ~900 |
