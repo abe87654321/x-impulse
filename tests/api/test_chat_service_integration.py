@@ -362,12 +362,13 @@ def test_chat_retention_stores_raw_and_rewritten_text_when_enabled():
     try:
         answers = _RecordingAnswers()
         service = ChatService(
-            answers, clock=lambda: fixed_now, retain_raw_questions=True
+            answers,
+            audit=PostgresAuditStore(),
+            clock=lambda: fixed_now,
+            retain_raw_questions=True,
         )
         result = asyncio.run(
-            service.ask(
-                _ctx(), TENANT, "最近30天的报销标准是什么？", session_id="sess_keep"
-            )
+            service.ask(_ctx(), TENANT, "最近30天的报销标准是什么？", session_id="sess_keep")
         )
 
         assert answers.questions == ["2026-11-24~2026-12-23的报销标准是什么？"]
@@ -397,9 +398,7 @@ def test_chat_loads_session_history_when_retention_enabled():
         service = ChatService(answers, retain_raw_questions=True)
 
         async def two_turns():
-            await service.ask(
-                _ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_mem"
-            )
+            await service.ask(_ctx(), TENANT, "我们的报销标准是什么？", session_id="sess_mem")
             await asyncio.sleep(0.01)
             await service.ask(_ctx(), TENANT, "那国际差旅呢", session_id="sess_mem")
 

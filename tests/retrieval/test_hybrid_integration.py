@@ -136,9 +136,7 @@ def test_assembled_service_uses_shared_postgres_query_cache():
     from kb.indexing.vector_index import VectorIndexer
 
     db = Database()
-    config = RetrievalConfig(
-        audience_allowlist=frozenset({"internal_only", "customer_safe"})
-    )
+    config = RetrievalConfig(audience_allowlist=frozenset({"internal_only", "customer_safe"}))
     cache_key = make_cache_key(
         tenant_id=TENANT,
         query=QUERY,

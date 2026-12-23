@@ -4,7 +4,7 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~13、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02/03、FR-04-04~13、FR-04-14a、FR-04-16、FR-04-17 · FR-05-10 · FR-12-16 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
@@ -88,8 +88,13 @@ def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite
   传给 `AnswerService` 的是 `rewritten`。HTTP `POST /v1/ask`、`/v1/ask/stream` 的 JSON
   body 可带可选 `history: string[]`（非法类型按 `invalid_request` 400）。`queries.raw_text` /
   `rewritten_text` 默认保持 NULL（FR-12-16），审计仍用原问题哈希。
-- **边界**：服务端不保留会话原文；要实现服务端会话记忆需先有显式留存策略（FR-12-16 的
-  "客户显式开启留存"机制尚未实现）。
+- **服务端会话记忆（FR-05-10 × FR-12-16）**：默认不落原文（`queries.raw_text` /
+  `rewritten_text` 为 NULL，历史由调用方 `history` 提供）。只有显式配置
+  `KB_RETAIN_RAW_QUESTIONS=true`（部署环境显式开启；非法值直接报错）时才：
+  ① `queries.raw_text` 记原问题、`rewritten_text` 记最终检索查询；
+  ② `ChatService` 在请求未传 `history` 时从 `queries` 加载同租户/会话/主体的最近 10 轮
+  `raw_text`（升序）作为改写上下文；③ 审计 query payload 记 `raw_retained` 标志（仍不记原文）。
+  **边界**：开启目前是部署级环境开关，尚无管理面开关与「开启动作」独立审计事件。
 
 ---
 
@@ -336,7 +341,8 @@ collection=None, config=None, environ=None)`
   当前只提供参数/术语表的配置入口、持久化与 API。
 - 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
   不改变答案路径。
-- 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。
+- 会话历史默认由调用方随请求提供（不落库原文）；开启 `KB_RETAIN_RAW_QUESTIONS=true` 后
+  服务端落原文并自动加载最近 10 轮历史（开启是部署级显式配置，见 §1·6）。
 - 检索诊断交付的是 JSON 数据面（可回放完整链路）；可视化前端面板 UI 不在当前无前端资产的
   HTTP 层内，由调用方用该接口渲染。
 

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from kb.api.app import ASGIApp, create_app
-from kb.api.chat_service import ChatService
+from kb.api.chat_service import ChatService, retain_raw_questions_from_env
 from kb.audit.writer import build_audit_store_from_env
 from kb.compliance.backup import BackupRotation, build_backup_rotation_from_env
 from kb.compliance.backup_adapters import CatalogDependencies, UrllibHttpTransport
@@ -130,6 +130,7 @@ def build_chat_service_from_env(
         subject_indexer=build_subject_indexer_from_env(env),
         glossary=build_glossary_from_env(env),
         retrieval_settings=RetrievalSettingsService(PostgresSettingsStore(resolved_dsn)),
+        retain_raw_questions=retain_raw_questions_from_env(env),
     )
 
 

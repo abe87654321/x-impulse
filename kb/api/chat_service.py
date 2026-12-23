@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
@@ -45,9 +46,29 @@ ON CONFLICT (session_id) DO UPDATE SET last_active_at = now()
 _QUERY_SQL = """
 INSERT INTO queries
     (query_id, tenant_id, session_id, principal_id, actor_id, assurance_level,
-     channel, text_hash, text_length, lang, intent_class)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     channel, text_hash, text_length, lang, intent_class, raw_text, rewritten_text)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 """
+
+_HISTORY_SQL = """
+SELECT raw_text FROM queries
+WHERE tenant_id = $1 AND session_id = $2 AND principal_id = $3
+  AND raw_text IS NOT NULL
+ORDER BY created_at DESC, query_id DESC
+LIMIT 10
+"""
+
+
+def retain_raw_questions_from_env(environ: Mapping[str, str] | None = None) -> bool:
+    """FR-12-16：默认不留存原文；只有显式开启（如 `KB_RETAIN_RAW_QUESTIONS=true`）才留存。"""
+    env = os.environ if environ is None else environ
+    raw = env.get("KB_RETAIN_RAW_QUESTIONS", "").strip().lower()
+    if raw in {"", "0", "false", "no", "off"}:
+        return False
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    raise ValueError(f"KB_RETAIN_RAW_QUESTIONS 取值非法：{raw}")
+
 
 _ANSWER_SQL = """
 INSERT INTO answers
@@ -101,6 +122,7 @@ class ChatService:
         clock: Callable[[], datetime] | None = None,
         glossary: Glossary | None = None,
         retrieval_settings: RetrievalSettingsService | None = None,
+        retain_raw_questions: bool = False,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -113,11 +135,26 @@ class ChatService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._glossary = glossary or Glossary(entries=())
         self._retrieval_settings = retrieval_settings
+        self._retain_raw_questions = retain_raw_questions
 
     async def _resolve_glossary(self, tenant_id: str) -> Glossary:
         if self._retrieval_settings is None:
             return self._glossary
         return await self._retrieval_settings.glossary_for(tenant_id, self._glossary)
+
+    async def _load_history(
+        self, ctx: DelegationContext, tenant_id: str, session: str
+    ) -> tuple[str, ...]:
+        """FR-05-10：仅在显式开启留存时从库中加载同会话最近 10 轮提问原文。"""
+        if not self._retain_raw_questions:
+            return ()
+        principal_id = ctx.principal.id if ctx.principal else "anonymous"
+        conn = await asyncpg.connect(self._dsn)
+        try:
+            rows = await conn.fetch(_HISTORY_SQL, tenant_id, session, principal_id)
+        finally:
+            await conn.close()
+        return tuple(str(row["raw_text"]) for row in reversed(rows))
 
     async def ask(
         self,
@@ -141,6 +178,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
+        if not history and self._retain_raw_questions:
+            history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
         glossary = await self._resolve_glossary(tenant_id)
@@ -154,6 +193,8 @@ class ChatService:
             channel,
             intent_class=understanding.intent,
             lang=understanding.lang,
+            raw_text=question if self._retain_raw_questions else None,
+            rewritten_text=expanded.expanded if self._retain_raw_questions else None,
         )
 
         started = time.monotonic()
@@ -196,6 +237,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
+        if not history and self._retain_raw_questions:
+            history = await self._load_history(ctx, tenant_id, session)
         understanding = understand_query(question, now=now, history=history)
         rewritten = rewrite_query(understanding.normalized, history=history)
         glossary = await self._resolve_glossary(tenant_id)
@@ -209,6 +252,8 @@ class ChatService:
             channel,
             intent_class=understanding.intent,
             lang=understanding.lang,
+            raw_text=question if self._retain_raw_questions else None,
+            rewritten_text=expanded.expanded if self._retain_raw_questions else None,
         )
 
         prepared = await self._answers.prepare_stream(ctx, expanded.expanded)
@@ -285,6 +330,8 @@ class ChatService:
         *,
         intent_class: str | None = None,
         lang: str | None = None,
+        raw_text: str | None = None,
+        rewritten_text: str | None = None,
     ) -> None:
         principal_id = ctx.principal.id if ctx.principal else "anonymous"
         actor_id = ctx.actor.id if ctx.actor else None
@@ -307,6 +354,8 @@ class ChatService:
                     len(question),
                     lang,
                     intent_class,
+                    raw_text,
+                    rewritten_text,
                 )
         finally:
             await conn.close()
@@ -409,6 +458,7 @@ class ChatService:
                     "query_id": query_id,
                     "text_hash": hashlib.sha256(question.encode("utf-8")).hexdigest(),
                     "text_length": len(question),
+                    "raw_retained": self._retain_raw_questions,
                 },
             ),
             now=datetime.now(UTC),
@@ -458,4 +508,9 @@ def _assemble_stream_answer(
     )
 
 
-__all__ = ["ChatResult", "ChatService", "ChatStreamEvent"]
+__all__ = [
+    "ChatResult",
+    "ChatService",
+    "ChatStreamEvent",
+    "retain_raw_questions_from_env",
+]
