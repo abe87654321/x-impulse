@@ -111,3 +111,43 @@ def test_hybrid_retrieval_service_wires_configured_query_cache():
     )
     assert isinstance(shared, HybridRetrievalService)
     assert isinstance(shared._retriever.cache, PostgresQueryCache)
+
+
+class _StubReranker:
+    model_version = "stub-reranker"
+
+    async def rerank(self, query, candidates, *, limit):  # noqa: ANN001, ANN201
+        return list(candidates)[:limit]
+
+
+def test_hybrid_retrieval_service_enables_rerank_when_env_has_reranker(monkeypatch):
+    stub = _StubReranker()
+    monkeypatch.setattr("kb.assembly.build_reranker_from_env", lambda env: stub)
+    config = RetrievalConfig(audience_allowlist=frozenset({"internal_only"}))
+
+    service = build_hybrid_retrieval_service_from_env(
+        dsn=DSN, config=config, environ={"KB_EMBEDDER": "hashing"}
+    )
+
+    assert service._retriever._reranker is stub
+    assert service._retriever._config.rerank_enabled is True
+
+
+def test_hybrid_retrieval_service_keeps_rerank_disabled_without_env():
+    config = RetrievalConfig(audience_allowlist=frozenset({"internal_only"}))
+
+    service = build_hybrid_retrieval_service_from_env(
+        dsn=DSN, config=config, environ={"KB_EMBEDDER": "hashing"}
+    )
+
+    assert service._retriever._reranker is None
+    assert service._retriever._config.rerank_enabled is False
+
+
+def test_hybrid_retrieval_service_rejects_enabled_rerank_without_reranker():
+    config = RetrievalConfig(audience_allowlist=frozenset({"internal_only"}), rerank_enabled=True)
+
+    with pytest.raises(ValueError):
+        build_hybrid_retrieval_service_from_env(
+            dsn=DSN, config=config, environ={"KB_EMBEDDER": "hashing"}
+        )

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 
 from kb.api.app import ASGIApp, create_app
 from kb.api.chat_service import ChatService
@@ -37,7 +38,8 @@ from kb.indexing.vector_store import (
 )
 from kb.retrieval.cache import build_query_cache_from_env
 from kb.retrieval.models import RetrievalConfig
-from kb.retrieval.pg_adapters import HybridRetrievalService
+from kb.retrieval.pg_adapters import HybridRetrievalService, load_audience_allowlist
+from kb.retrieval.rerank import build_reranker_from_env
 
 
 def build_subject_indexer_from_env(
@@ -81,17 +83,32 @@ def build_hybrid_retrieval_service_from_env(
     config: RetrievalConfig | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> HybridRetrievalService:
-    """装配异步混合检索服务：检索缓存与删除链路共用 `KB_QUERY_CACHE` 选择。"""
+    """装配异步混合检索服务。
+
+    检索缓存与删除链路共用 `KB_QUERY_CACHE`；`KB_RERANK_ENABLED` 是重排的总开关：
+    开启时同时注入重排器并把 `RetrievalConfig.rerank_enabled` 拉起（缺模型直接报错）；
+    未开启时不注入重排器，配置要求重排器却缺失时由构造报错，不静默无重排。
+    """
     env = os.environ if environ is None else environ
     resolved_dsn = dsn or dsn_from_env()
+    db = Database(resolved_dsn)
+    reranker = build_reranker_from_env(env)
+    if config is None:
+        config = RetrievalConfig(
+            audience_allowlist=load_audience_allowlist(db, tenant_id),
+            rerank_enabled=reranker is not None,
+        )
+    elif reranker is not None and not config.rerank_enabled:
+        config = replace(config, rerank_enabled=True)
     return HybridRetrievalService(
-        Database(resolved_dsn),
+        db,
         build_vector_store_from_env(env),
         build_embedder_from_env(env),
         tenant_id=tenant_id,
         collection=collection or env.get("KB_COLLECTION") or "kb_chunks",
         config=config,
         cache=build_query_cache_from_env(resolved_dsn, env),
+        reranker=reranker,
     )
 
 

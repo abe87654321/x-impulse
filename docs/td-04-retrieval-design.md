@@ -127,6 +127,9 @@ def decide_rerank(
 - **不得以「业界标准做法」为由默认开启**。开启后 recall@10 无实测提升时必须**以关闭状态交付**。
 - 重排器经 `build_reranker_from_env` 装配（`KB_RERANK_ENABLED` / `KB_RERANKER` /
   `KB_RERANK_MODEL` / `KB_RERANK_DEVICE`）；未显式开启返回 `None`，开启但配置不全直接报错。
+- 组合根 `build_hybrid_retrieval_service_from_env` 以 `KB_RERANK_ENABLED` 为重排总开关：
+  开启时注入重排器并保证 `RetrievalConfig.rerank_enabled=True`（未传入 config 时一并构造）；
+  未开启时不注入，调用方显式 `rerank_enabled=True` 时由构造报错，不静默无重排。
 - 重排模型与 Top-K 的具体默认值仍挂起 **Q-16**（需真实评测基线）。
 
 ---
@@ -170,6 +173,8 @@ collection=None, config=None, environ=None)`
   `sentence-transformers` 生产，`KB_EMBEDDING_MODEL` 必填）
 - 集合名：`collection` 参数 > `KB_COLLECTION` > `"kb_chunks"`
 - 缓存：`build_query_cache_from_env` → `KB_QUERY_CACHE`（`memory` 默认 / `postgres`）
+- 重排：`build_reranker_from_env` → `KB_RERANK_ENABLED`（默认关）/ `KB_RERANKER` /
+  `KB_RERANK_MODEL` / `KB_RERANK_DEVICE`；开启时同步把 `config.rerank_enabled` 拉起
 - `config` 未传入时，`audience_allowlist` 由 `load_audience_allowlist(db, tenant_id)` 从
   `deployment_profiles` 读取；读取失败即报错。
 - 未知枚举值一律 `ValueError`，不静默回退。
