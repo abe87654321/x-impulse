@@ -16,19 +16,28 @@ from kb.retrieval.models import (
 
 def fuse(recall: HybridRecall, config: RetrievalConfig) -> list[ScoredChunk]:
     if config.fusion == "rrf":
-        return rrf_fuse(
+        scored = rrf_fuse(
             recall.bm25,
             recall.vector,
             bm25_weight=config.bm25_weight,
             vector_weight=config.vector_weight,
             rrf_k=config.rrf_k,
         )
-    return weighted_fuse(
-        recall.bm25,
-        recall.vector,
-        bm25_weight=config.bm25_weight,
-        vector_weight=config.vector_weight,
-    )
+    else:
+        scored = weighted_fuse(
+            recall.bm25,
+            recall.vector,
+            bm25_weight=config.bm25_weight,
+            vector_weight=config.vector_weight,
+        )
+    # FR-04-10：同等相关度下更新时间更近的排前（无时间戳排最后）。
+    return sorted(scored, key=_recency_rank_key, reverse=True)
+
+
+def _recency_rank_key(item: ScoredChunk) -> tuple[float, float]:
+    updated = item.record.source_updated_at
+    timestamp = updated.timestamp() if updated is not None else float("-inf")
+    return (item.score, timestamp)
 
 
 def weighted_fuse(
