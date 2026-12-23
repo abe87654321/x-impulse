@@ -477,6 +477,49 @@ def test_chat_retention_follows_managed_privacy_setting():
         _cleanup()
 
 
+def test_chat_applies_managed_generation_params_online():
+    from kb.generation.params import GenerationParams, current_generation_params
+    from kb.governance.retrieval_settings import (
+        GENERATION_MAX_TOKENS_KEY,
+        GENERATION_TEMPERATURE_KEY,
+        RetrievalSettingsService,
+    )
+    from kb.governance.settings_service import ROLE_SYSTEM_ADMIN
+    from kb.governance.settings_store import InMemorySettingsStore
+
+    class _CapturingAnswers(_RecordingAnswers):
+        def __init__(self) -> None:
+            super().__init__()
+            self.params: list[GenerationParams | None] = []
+
+        async def answer_with_evidence(self, ctx, question):  # noqa: ANN001, ANN201
+            self.params.append(current_generation_params())
+            return await super().answer_with_evidence(ctx, question)
+
+    _cleanup()
+    Database().execute(
+        "INSERT INTO tenants (tenant_id, display_name) VALUES ($1,'api-test')", TENANT
+    )
+    _seed_chunk()
+    try:
+        settings = RetrievalSettingsService(InMemorySettingsStore())
+        asyncio.run(
+            settings.update(
+                [ROLE_SYSTEM_ADMIN],
+                TENANT,
+                {GENERATION_TEMPERATURE_KEY: 0.4, GENERATION_MAX_TOKENS_KEY: 64},
+                updated_by="admin",
+            )
+        )
+        answers = _CapturingAnswers()
+        service = ChatService(answers, retrieval_settings=settings)
+        asyncio.run(service.ask(_ctx(), TENANT, "报销标准是什么？", session_id="sess_gen"))
+
+        assert answers.params == [GenerationParams(temperature=0.4, max_tokens=64)]
+    finally:
+        _cleanup()
+
+
 def test_chat_indexes_answer_text_for_subject_deletion():
     _cleanup()
     Database().execute(

@@ -166,6 +166,34 @@ async def test_admin_retrieval_serves_visual_config_page():
     assert "bm25_weight" in text
     assert "term_glossary" in text
     assert "rollout_percent" in text
+    assert "temperature" in text
+    assert "max_tokens" in text
+
+
+async def test_admin_retrieval_updates_generation_params():
+    service = RetrievalSettingsService(InMemorySettingsStore())
+    app = create_admin_retrieval_app(service)
+    body = json.dumps(
+        {
+            "updates": {
+                "generation.temperature": 0.2,
+                "generation.max_tokens": 256,
+            }
+        }
+    ).encode()
+
+    status, payload = await _call(
+        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=body
+    )
+    assert status == 200
+    assert payload["values"]["generation.temperature"] == 0.2
+    assert payload["values"]["generation.max_tokens"] == 256
+
+    bad = json.dumps({"updates": {"generation.temperature": 5}}).encode()
+    status, _ = await _call(
+        app, "PUT", "/admin/settings/retrieval", headers=_headers(), body=bad
+    )
+    assert status == 400
 
 
 async def test_admin_retrieval_rejects_non_admin_agent_and_bad_values():
