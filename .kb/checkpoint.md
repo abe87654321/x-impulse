@@ -2,40 +2,40 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T12:30:59+00:00 |
-| HEAD | `05bbe116e1bb`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T12:54:16+00:00 |
+| HEAD | `d1c152c0fcfd`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`459 passed, 2 skipped, 52 deselected`（1.63s，无需数据库） |
-| 集成测试 | 实跑：`52 passed, 461 deselected`（30.54s，`make up` 后；已应用迁移 0004、0005） |
+| 单元测试 | 实跑：`463 passed, 2 skipped, 55 deselected`（0.95s，无需数据库） |
+| 集成测试 | 实跑：`55 passed, 465 deselected`（30.31s，`make up` 后；已应用迁移 0004、0005） |
 
 ## 1. 手头这一步
 
-- **FR-15-03/05 可观测性**（`05bbe11`）：
-  - `kb/governance/observability.py`：
-    - `OperationalMetrics` / `PostgresObservabilityRepository`（只读既有表：queries/answers/
-      citations/feedback/suppression_list/erasure_scopes/audit_log/query_cache）；
-    - Prometheus 文本渲染：`kb_questions_total`、`kb_answers_total`、`kb_refusals_total`、
-      `kb_refusal_rate`、`kb_citation_coverage_ratio`、answer latency/ttft avg/p95、
-      `kb_query_cache_entries`、`kb_feedback_downvotes_total`、`kb_suppression_list_entries`、
-      `kb_suppression_hits_total`、`kb_erasure_scopes_pending/failed`、`kb_security_alerts_total`、
-      `kb_batch_extraction_alerts_total`；
-    - `ObservabilityService.alerts` 阈值可配（`observability.alert_rules` 存 `service_settings`，
-      默认 suppression>50 / security>10 / erasure_pending>20；`update_rules` 使用默认设置写角色）。
-  - `kb/api/admin_observability.py`：`GET /admin/observability/alerts`、
-    `PUT /admin/observability/alerts/rules`（agent 写 403）；
-  - `kb/api/app.py` 新增 `GET /metrics?tenant_id=default&window_minutes=60`，返回 Prometheus
-    文本（未注入 observability 返回 503）；
-  - `admin_app.py` 新增 `/admin/observability` 路由；`build_admin_app_from_env` 与
-    `build_app_from_env` 均已注入 ObservabilityService；
-  - 证据文档 `docs/tdd-observability.md`；`docs/progress.md` 更新为 459 单测 / 52 集成。
+- **FR-14-04/06/08 生成式 AI 合规**（`d1c152c`）：
+  - `kb/governance/ai_compliance.py`：
+    - 设置键 `compliance.forbidden_topics`（禁答关键词列表，去重、角色鉴权）；
+      `compliance.aigc_label`（`enabled` + `text`，默认关闭）；
+    - `match_forbidden` 大小写不敏感子串匹配；
+    - `record_blocked` 写 audit category=security action=`forbidden_topic_blocked`；
+    - `submit_appeal` 写 audit action=`interception_appeal`。
+  - `ChatService.ask/ask_stream` 在检索/精选问答前检查禁答话题，命中返回拒答
+    （refusal_reason=`forbidden_topic`）并记审计；启用 AIGC 标识时非拒答答案文本追加标识，
+    流式输出追加一条标识 sentence 事件（审计 source 记 `forbidden_topic` / `curated_qa` / 默认 retrieval）。
+  - `kb/api/admin_compliance.py`：`GET /admin/compliance/settings`、
+    `PUT /admin/compliance/forbidden-topics`、`PUT /admin/compliance/aigc-label`
+    （agent 写 403）；`admin_app.py` 新增 `/admin/compliance` 路由。
+  - `kb/api/app.py`：新增 `POST /v1/interception-appeals`（需 `x-principal-id`，
+    body tenant_id/query_id/reason，写审计；未注入服务 503）。
+  - `build_chat_service_from_env` / `build_app_from_env` / `build_admin_app_from_env`
+    均已注入 AiComplianceService。
+  - 证据文档 `docs/tdd-ai-compliance.md`；`docs/progress.md` 更新为 463 单测 / 55 集成。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| `/metrics` 要求身份头 | Prometheus 抓取惯例与 `/health` 一致；只暴露聚合指标不含原文，支持 tenant_id 查询参数 |
-| 告警阈值硬编码 | 违反 FR-15-05“不改代码可调阈值”；改为落 `service_settings` 并提供管理面 PUT |
-| 指标新开表存时序 | 当前直接从既有业务表聚合即可，不增加 schema/迁移负担；真实时序需 TSDB 接入时再换 |
+| 禁答话题用 LLM/语义分类 | 当前无分类模型依赖且需要确定性可审计；先做确定性关键词子串匹配并记录 topic |
+| AIGC 标识写到全局响应 header | 需求要求输出内容标注且方式可配置；改为在答案文本/流式句子中追加配置文本 |
+| 拦截申诉新建表 | 只读合规留痕走 `audit_log` 的 security category 即可满足审计核查，避免无必要迁移 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35/A-36/A-37 的结论在 `.kb/decisions.md`。）
 
@@ -56,13 +56,14 @@ git push origin master
 .venv/bin/pytest -m integration -q
 ```
 
-- 可选后续：FR-15-01/02 结构化日志与全链路 trace、FR-15-04 删除链路实时可观测、
-  FR-14 生成式 AI 合规（禁答话题/AIGC 标识/授权依据/拦截申诉）或 PRD 其余 Phase 2/3 项，
-  需先确认优先级；Q-16 评测集到位后标定融合权重/Top-K/重排。
+- 可选后续：FR-14-05 知识来源授权依据记录与入库阻断、FR-14-07 人工干预（答案下架/紧急停用类问答）、
+  FR-14-09 答案可解释回放；FR-15-01/02 结构化日志与全链路 trace、FR-15-04 删除链路实时可观测；
+  Q-16 评测集到位后标定融合权重/Top-K/重排。需先确认优先级。
 - 本轮未做 `mypy` 全量检查；新增文件 `ruff check` 已通过。
 
 ## 5. 本次会话未解决的疑问
 
-- `suppression_hits` 目前依赖 `audit_log.action='suppression_hit'`，抑制清单命中尚需在各命中路径写入该审计事件。
+- FR-14-05 尚未实现：知识源授权依据/使用范围字段与未授权阻断入库。
+- FR-14-07 的“答案下架/紧急停用某类问答”目前只有文档屏蔽/精选问答 retired/禁答话题等间接能力。
+- `suppression_hits` 指标仍依赖后续在抑制命中路径写 audit `suppression_hit`。
 - 生产环境需应用迁移 `0004_feedback_workflow.sql` 与 `0005_eval_runs.sql`。
-- 评测执行器需部署组合根注入（`build_admin_app_from_env(eval_runner=...)`）。
