@@ -1,0 +1,109 @@
+# 开发进度 / Development Progress
+
+> 更新于 **2026-12-23**，锚点提交 `217ab79`（`master`，工作区干净）。
+> 本文件是面向人的进度总览；交接细节见 `.kb/checkpoint.md`，决策台账见 `.kb/decisions.md`。
+> 需求编号与优先级以 `docs/prd.md` 为准。
+
+## 一、总体状态
+
+| 项 | 现状 |
+| --- | --- |
+| 单元测试 | `416 passed, 2 skipped`（无需数据库） |
+| 集成测试 | `42 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
+| 数据库 | 31 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`） |
+| 开发环境 | `docker-compose.yml` 用 `postgres:17-alpine`、宿主机端口 **5433**（5432 被本机 OpenFoundry 占用）；`.codegraph/` 已忽略，本地 codegraph MCP 索引可用 |
+| 文档 | TD-01（v1.1）、TD-02（v1.1）、TD-03（v1.2）、TD-04 检索与重排设计（v1.0）、FR-12-04 删除设计 |
+
+## 二、按模块进度
+
+### 已完成
+
+| 模块 | 覆盖需求 | 说明 |
+| --- | --- | --- |
+| 数据库与迁移 | TD-01 | `schema.sql` 31 表；`migrations/0002` 服务设置、`0003` 检索缓存表；规范化规则 `norm-v1` |
+| 身份与权限 | TD-03 / FR-06 | 权限求值纯函数（deny 优先、断开继承）、组展开、委派有效性；测试向量 31 条通过 |
+| 连接器与同步 | TD-02 / FR-01 | 连接器契约 11 条；本地文件夹连接器；全量/增量/删除传播；游标与 `sync_runs` |
+| 解析与索引 | FR-02/03 | 文本解析、规范化、切分（字符锚点）、向量化与向量库（Memory/Qdrant）、chunk 版本 |
+| 检索链路 | FR-04-01 ~ FR-04-14a、FR-04-16、FR-04-17 | 见下表 |
+| 生成与引用 | FR-05 | 流式生成、逐句引用绑定（P0 校验）、无依据拒答；抽取式 / OpenAI 兼容生成器 |
+| 合规删除链路 | FR-12-04 | 文档级贯穿式删除（十处）、主体删除 T-1/T-2、抑制清单、删除证明、加密擦除、KMS/Vault、S3 原文存储（含版本/Object Lock 硬化）、备份轮转与设置、保留期清除 CLI |
+| 审计与隐私 | FR-09 / FR-12-16 | 审计哈希链、PII 字段加密、提问原文默认不留存；管理面留存开关 + 开启/关闭独立审计 |
+| 治理与安全 | FR-16 / FR-05-14 | 分层限流、抽取检测、计量、敏感词与处理策略（脱敏/拒答/告警） |
+| API 层 | — | `/health`、`/v1/ask`、`/v1/ask/stream`、`/v1/retrieval/diagnostics`（+ 单页 UI） |
+| 管理面 API / UI | FR-08-01/02/03/04/05/11 | 知识源 CRUD；文档浏览/chunk 查看/文档与知识源一键屏蔽；检索参数在线调优 + 灰度发布 + 单页配置页；术语表管理；敏感词管理 |
+
+### 检索链路（FR-04）明细
+
+| 需求 | 状态 | 实现位置 |
+| --- | --- | --- |
+| FR-04-01 查询理解 | ✅ | `kb/retrieval/query_understanding.py`（意图、中文相对时间归一化、指代消解；规则确定性） |
+| FR-04-02 查询改写 | ✅ | `kb/retrieval/query_rewrite.py`（最近 10 轮追问改写；`history` 由调用方或显式留存提供） |
+| FR-04-03 查询扩展 | ✅ | `kb/retrieval/query_expansion.py`（术语表可来自环境变量或管理面 `retrieval.term_glossary`） |
+| FR-04-04 并行混合召回 | ✅ | 词法 + 向量两路；代码为顺序 `await`（结果等价，已记为已知边界） |
+| FR-04-05 融合 | ✅ | `kb/retrieval/fusion.py`，默认 weighted、bm25 0.65 / vector 0.35 |
+| FR-04-06 元数据过滤 | ✅ | `MetadataFilter`（部门/类型/时间/有效期）下推 |
+| FR-04-07 权限过滤 | ✅ | 召回阶段下推 + 二次校验（I-3），缓存命中也二次校验 |
+| FR-04-08 重排 | ✅ | 证据驱动条件启用（`decide_rerank`），默认关闭 |
+| FR-04-09 相关性阈值 | ✅ | `min_score` |
+| FR-04-10 时效性加权 | ✅ | 同分按 `source_updated_at` 降序 |
+| FR-04-11 权威度加权 | ✅ | 管理员标记 `authoritative_doc_ids`，`score += authority_weight` |
+| FR-04-12 检索诊断 | ✅ | `RetrievalTrace` + `/v1/retrieval/diagnostics` + 单页面板 UI |
+| FR-04-13 参数在线调优 | ✅ | `service_settings` 覆盖 + 每请求生效 + 缓存键含配置指纹 + 灰度分桶 |
+| FR-04-14a 检索缓存 | ✅ | 内存/Postgres（`query_cache` + 反向映射）；跨用户召回边界见 A-14 |
+| FR-04-16 受众过滤 | ✅ | `deployment_profiles.audience_filter` |
+| FR-04-17 双深度召回基线 | ✅ 工具/接口 | `kb/retrieval/evaluation.py`；真实基线测量受 **Q-16**（客户评测集）阻塞 |
+
+### 未完成 / 部分完成
+
+| 项 | 状态 | 备注 |
+| --- | --- | --- |
+| FR-08-02 单篇重跑 | ❌ 文档浏览/查看已 ✅，重跑未做 | 需重新从连接器拉取原文并重跑解析/索引 |
+| FR-08-07 反馈处理 | ❌ | 反馈落库/处理闭环未实现 |
+| FR-08-08 知识盲区报告 | ❌ | 需基于无答案查询统计 |
+| FR-08-10 用量分析看板 | ❌ | 已有计量基础，看板未做 |
+| FR-08-12 系统监控 | ❌ | `/health` 已有，监控指标/积压/资源未做 |
+| FR-08-06 精选问答管理 | ❌ | `curated_qa` 表已有，管理/命中路径未做 |
+| FR-08-11 灰度发布 | ✅ 检索/生成参数 | 管理配置页为单页 HTML，无独立前端工程 |
+| FR-05-10 多轮会话 | ✅ 基础能力 | 默认由调用方传 `history`；显式开启留存后服务端自动加载最近 10 轮 |
+| 管理面应用挂载 | ⚠️ 独立 ASGI app | 各管理 API 各自 `create_*_app`，尚未组合成一个统一入口 |
+| FR-04-01/02/03 语义质量 | ⚠️ 规则实现 | 无 LLM 语义理解；意图仅作匿名特征记录 |
+
+## 三、本轮（2026-12-23）新增
+
+- 检索装配：`build_hybrid_retrieval_service_from_env` 接入 `KB_QUERY_CACHE` 与重排器
+- TD-04 检索设计补齐（FR-04-05 / FR-04-17 / FR-04-08 条目）
+- FR-04-01 查询理解、FR-04-02 查询改写、FR-04-03 查询扩展
+- FR-04-10 时效性加权、FR-04-11 权威度加权、FR-04-13 参数在线调优（含灰度发布与配置页）
+- FR-04-12 检索诊断（trace、接口、单页面板）
+- FR-08-04 术语表管理、FR-08-11 生成参数在线配置
+- FR-12-16 提问原文留存管理面开关 + 独立审计；FR-05-10 服务端会话记忆
+- FR-08-01 知识源管理；FR-08-02/08-03 文档浏览与一键屏蔽
+- FR-08-05 敏感词管理 + FR-05-14 敏感内容管控
+
+## 四、卡点与已知问题
+
+**外部阻塞**
+
+- **Q-16**：重排模型与 Top-K 默认值、FR-04-17 真实基线需客户评测集
+- **A-19 / E-3**：真实备份系统/桶策略/凭据；备份轮转周期取值
+- **A-15**：主体级 `raw_object` 按主体重写原文能力
+
+**已知边界**
+
+- 两路召回为顺序 `await`（`HybridRecallBackend.search`）；BM25 在应用层打分，候选上限 5000（A-15）
+- 管理员配置页 / 诊断面板为单页 HTML，身份栏手填请求头；管理面各 app 未统一挂载
+- 留存开关默认关闭；开启后原文才落库
+
+**代码/环境小债**
+
+- `mypy kb/retrieval/pg_adapters.py`：`kb.retrieval.retriever` 未显式导出 `QueryCache`（既有）
+- `ruff check .` 有 3 条既有 import 排序告警（`tests/contract/helpers.py`、`tests/contract/test_connector.py`、`tests/permission/test_vectors.py`）
+- 本机未装 `psql` 客户端，`make schema-check` 在宿主 shell 失败（可用 `docker exec x-impulse-postgres-1 psql ...` 验证表数 31）
+
+## 五、下一步候选（按建议顺序）
+
+1. FR-08-07 反馈处理、FR-08-10 用量分析看板、FR-08-12 系统监控（管理运营闭环）
+2. FR-08-02 单篇重跑（依赖连接器按文档重取）
+3. 统一管理面入口（把各 `create_*_app` 组合到同一 ASGI 路由）
+4. FR-08-06 精选问答、FR-08-08 知识盲区报告
+5. Q-16 评测集到位后：标定融合权重、测双深度基线、决定是否启用重排

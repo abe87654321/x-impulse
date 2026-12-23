@@ -40,6 +40,7 @@
 | `td-04-retrieval-design.md` | 碰检索、融合、重排、召回基线 | ~200 |
 | `fr-12-04-cascading-erasure-design.md` | 做删除链路 | ~650 |
 | `prd.md` | **只查单条 FR 的确切措辞**，不要通读 | ~1200 |
+| `progress.md` | 查看当前开发进度总览 | ~130 |
 | `architecture-positioning.md` | 需要背景时；第 4~6 章是 Phase 3 内容，本期不看 | ~900 |
 
 ### `tests/` —— 已写好，先跑它，别改它
