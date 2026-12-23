@@ -61,6 +61,10 @@ from kb.governance.observability import (
     ObservabilityService,
     PostgresObservabilityRepository,
 )
+from kb.governance.online_review import (
+    OnlineSamplingService,
+    PostgresOnlineReviewRepository,
+)
 from kb.governance.operations_dashboard import (
     OperationsDashboardService,
     PostgresOperationsDashboardRepository,
@@ -213,6 +217,11 @@ def build_chat_service_from_env(
             store=PostgresTraceStore(resolved_dsn),
             logger=StructuredLogLogger(),
         ),
+        online_review=OnlineSamplingService(
+            PostgresOnlineReviewRepository(resolved_dsn),
+            settings=settings_store,
+            audit=audit_store,
+        ),
     )
 
 
@@ -289,6 +298,11 @@ def build_admin_app_from_env(
             )
             if env.get("KB_VECTOR_STORE", "").strip().lower() == "qdrant"
             else MemoryVectorHealthProbe()
+        ),
+        review=OnlineSamplingService(
+            PostgresOnlineReviewRepository(resolved_dsn),
+            settings=settings_store,
+            audit=audit_store,
         ),
     )
 

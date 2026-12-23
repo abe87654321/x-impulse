@@ -15,6 +15,7 @@ import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
     from kb.governance.content_safety import ContentSafetyService
     from kb.governance.curated_qa import CuratedQaRecord, CuratedQaService
     from kb.governance.human_intervention import HumanInterventionService
+    from kb.governance.online_review import OnlineSamplingService
     from kb.governance.privacy_settings import PrivacySettingsService
     from kb.governance.retrieval_settings import RetrievalSettingsService
     from kb.governance.tracing import QueryTrace, QueryTracer
@@ -151,6 +153,7 @@ class ChatService:
         ai_compliance: AiComplianceService | None = None,
         human_intervention: HumanInterventionService | None = None,
         tracer: QueryTracer | None = None,
+        online_review: OnlineSamplingService | None = None,
     ) -> None:
         self._answers = answers
         self._audit = audit
@@ -170,6 +173,7 @@ class ChatService:
         self._ai_compliance = ai_compliance
         self._human_intervention = human_intervention
         self._tracer = tracer
+        self._online_review = online_review
 
     async def _resolve_content_rules(self, tenant_id: str) -> tuple[ContentRule, ...]:
         if self._content_safety is None:
@@ -919,6 +923,9 @@ class ChatService:
             await conn.close()
         if trace is not None:
             trace.add_span("persist", (time.monotonic() - persist_started) * 1000)
+        if self._online_review is not None:
+            with suppress(Exception):
+                await self._online_review.maybe_sample(tenant_id, query_id, answer_id)
 
     def _record_usage(self, ctx: DelegationContext, tenant_id: str, answer: Answer) -> None:
         self._meter.record(

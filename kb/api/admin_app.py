@@ -28,6 +28,7 @@ from kb.api.admin_observability import create_admin_observability_app
 from kb.api.admin_operations import create_admin_operations_app
 from kb.api.admin_privacy import create_admin_privacy_app
 from kb.api.admin_retrieval import create_admin_retrieval_app
+from kb.api.admin_review import create_admin_review_app
 from kb.api.admin_settings import create_admin_settings_app
 from kb.api.admin_slo import create_admin_slo_app
 from kb.api.admin_sources import SourceRegistryLike, create_admin_sources_app
@@ -46,6 +47,7 @@ from kb.governance.feedback import FeedbackService
 from kb.governance.human_intervention import HumanInterventionService
 from kb.governance.knowledge_gaps import KnowledgeGapService
 from kb.governance.observability import ObservabilityService
+from kb.governance.online_review import OnlineSamplingService
 from kb.governance.operations_dashboard import OperationsDashboardService
 from kb.governance.privacy_settings import PrivacySettingsService
 from kb.governance.retrieval_settings import RetrievalSettingsService
@@ -105,6 +107,7 @@ ROUTE_MATCHERS: tuple[tuple[str, PathMatcher], ...] = (
     ("traces", _is_prefix("/admin/traces")),
     ("deletion", _is_prefix("/admin/deletion")),
     ("operations", _is_prefix("/admin/operations")),
+    ("review", _is_prefix("/admin/review")),
 )
 
 
@@ -156,6 +159,7 @@ def create_admin_app(
     operations: OperationsDashboardService | None = None,
     slo: SloService | None = None,
     vector_health: VectorHealthService | None = None,
+    review: OnlineSamplingService | None = None,
 ) -> ASGIApp:
     """构造统一管理面应用；未传入的服务对应路径返回 404。"""
     apps: dict[str, ASGIApp] = {}
@@ -205,6 +209,8 @@ def create_admin_app(
         apps["slo"] = create_admin_slo_app(slo)
     if vector_health is not None:
         apps["vector_health"] = create_admin_vector_health_app(vector_health)
+    if review is not None:
+        apps["review"] = create_admin_review_app(review)
     return compose_admin_apps(apps)
 
 
