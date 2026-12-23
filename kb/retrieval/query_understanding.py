@@ -49,10 +49,10 @@ _TOPIC_SUFFIXES = (
     "怎么",
     "如何",
     "吗",
-    "呢",
 )
 
 _LEADING_FILLERS = ("请问一下", "请问", "那么", "那")
+_LEADING_POSSESSIVES = ("我们的", "我司的", "公司的", "本公司的")
 
 _PUNCTUATION = " \t\r\n？?。.!！"
 
@@ -214,7 +214,7 @@ def _format_range(start: date, end: date) -> str:
 def _resolve_coreference(question: str, history: Sequence[str]) -> str:
     if not history:
         return question
-    topic = _extract_topic(history[-1])
+    topic, _ = split_question(history[-1])
     if topic is None:
         return question
     for pronoun in _PRONOUNS:
@@ -223,29 +223,40 @@ def _resolve_coreference(question: str, history: Sequence[str]) -> str:
     return question
 
 
-def _extract_topic(question: str) -> str | None:
+def split_question(question: str) -> tuple[str | None, str]:
+    """剥离问句后缀，返回 (主题词, 首个被剥离的问句后缀)。
+
+    无问句后缀且无法剥离语气词 `呢` 时返回 (None, "")，调用方不得猜测主题。
+    """
     text = question.strip(_PUNCTUATION)
-    for filler in _LEADING_FILLERS:
+    for filler in _LEADING_FILLERS + _LEADING_POSSESSIVES:
         if text.startswith(filler):
             text = text[len(filler) :].lstrip()
             break
     removed = False
+    if text.endswith("呢"):
+        text = text[:-1].rstrip()
+        removed = True
+    suffix_found = ""
     while True:
         for suffix in _TOPIC_SUFFIXES:
             if text.endswith(suffix):
                 text = text[: -len(suffix)].rstrip()
+                if not suffix_found:
+                    suffix_found = suffix
                 removed = True
                 break
         else:
             break
     if not removed or not text:
-        return None
-    return text
+        return None, ""
+    return text, suffix_found
 
 
 __all__ = [
     "IntentClass",
     "QueryUnderstanding",
     "ResolvedTime",
+    "split_question",
     "understand_query",
 ]

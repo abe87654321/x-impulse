@@ -29,6 +29,7 @@ from kb.governance.metering import InMemoryUsageMeter, UsageMeter, usage_record
 from kb.governance.rate_limit import ExtractionSignal, RateLimited, RateLimiter
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
+from kb.retrieval.query_rewrite import rewrite_query
 from kb.retrieval.query_understanding import understand_query
 
 _SESSION_SQL = """
@@ -113,6 +114,7 @@ class ChatService:
         *,
         session_id: str | None = None,
         channel: str = "api",
+        history: Sequence[str] = (),
     ) -> ChatResult:
         now = self._clock()
         session = session_id or f"sess_{uuid.uuid4().hex}"
@@ -126,7 +128,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        understanding = understand_query(question, now=now)
+        understanding = understand_query(question, now=now, history=history)
+        rewritten = rewrite_query(understanding.normalized, history=history)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -139,7 +142,7 @@ class ChatService:
         )
 
         started = time.monotonic()
-        result = await self._answers.answer_with_evidence(ctx, understanding.normalized)
+        result = await self._answers.answer_with_evidence(ctx, rewritten.rewritten)
         await self._record_recall(ctx, tenant_id, session, result.evidence, now)
         latency_ms = int((time.monotonic() - started) * 1000)
 
@@ -163,6 +166,7 @@ class ChatService:
         *,
         session_id: str | None = None,
         channel: str = "api",
+        history: Sequence[str] = (),
     ) -> AsyncIterator[ChatStreamEvent]:
         """SSE 流：逐句输出已通过引用绑定校验的句子（FR-05-12 / FR-05-05a）。"""
         now = self._clock()
@@ -177,7 +181,8 @@ class ChatService:
 
         query_id = f"qry_{uuid.uuid4().hex}"
         answer_id = f"ans_{uuid.uuid4().hex}"
-        understanding = understand_query(question, now=now)
+        understanding = understand_query(question, now=now, history=history)
+        rewritten = rewrite_query(understanding.normalized, history=history)
         await self._begin_query(
             ctx,
             tenant_id,
@@ -189,7 +194,7 @@ class ChatService:
             lang=understanding.lang,
         )
 
-        prepared = await self._answers.prepare_stream(ctx, understanding.normalized)
+        prepared = await self._answers.prepare_stream(ctx, rewritten.rewritten)
         signal = await self._record_recall(ctx, tenant_id, session, prepared.evidence, now)
         if signal.alert and self._limiter.config.slowdown_seconds:
             await asyncio.sleep(self._limiter.config.slowdown_seconds)

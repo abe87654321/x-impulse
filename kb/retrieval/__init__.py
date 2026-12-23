@@ -32,10 +32,16 @@ from kb.retrieval.pg_adapters import (
     TenantAclRepository,
     load_audience_allowlist,
 )
+from kb.retrieval.query_rewrite import (
+    MAX_HISTORY_TURNS,
+    QueryRewrite,
+    rewrite_query,
+)
 from kb.retrieval.query_understanding import (
     IntentClass,
     QueryUnderstanding,
     ResolvedTime,
+    split_question,
     understand_query,
 )
 from kb.retrieval.rerank import (
@@ -65,9 +71,13 @@ __all__ = [
     "HybridRetrievalService",
     "InMemoryQueryCache",
     "IntentClass",
+    "MAX_HISTORY_TURNS",
     "PostgresQueryCache",
+    "QueryRewrite",
     "QueryUnderstanding",
     "ResolvedTime",
+    "rewrite_query",
+    "split_question",
     "understand_query",
     "MetadataFilter",
     "PgChunkRepository",

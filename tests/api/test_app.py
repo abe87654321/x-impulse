@@ -16,9 +16,7 @@ class _FakeService:
         self.histories: list[list[str]] = []
         self.rate_limit: RateDecision | None = None
 
-    async def ask(
-        self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()
-    ):
+    async def ask(self, ctx, tenant_id, question, *, session_id=None, channel="api", history=()):
         self.calls.append((ctx.principal.id if ctx.principal else "", tenant_id, session_id))
         self.histories.append(list(history))
         if self.rate_limit is not None:

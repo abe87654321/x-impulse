@@ -4,11 +4,11 @@
 | --- | --- |
 | 编号 | TD-04 |
 | 版本 | v1.0 |
-| 上游 | PRD v1.8 FR-04-01、FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
+| 上游 | PRD v1.8 FR-04-01/02、FR-04-04~09、FR-04-14a、FR-04-16、FR-04-17 · TD-01 §6 · TD-03 §5 · 决策 A-14 / A-17 / A-36 |
 | 目标读者 | **编码 agent** |
 | 安全等级 | 召回阶段过滤与缓存命中后的二次校验受 I-3 / FR-04-07 约束，标注「必须/禁止」的条目不可协商 |
 
-> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询改写 / 扩展 / 诊断面板（FR-04-02/03/12）尚未实现，不在本文档规格内。
+> 本文档补 PRD v1.7 的两项技术设计缺口：**FR-04-05 融合权重的默认取向**与 **FR-04-17 双深度召回基线**（以及以它为唯一判据的 FR-04-08 重排条件启用）。查询扩展 / 诊断面板（FR-04-03/12）尚未实现，不在本文档规格内。
 
 ---
 
@@ -57,6 +57,39 @@ class QueryUnderstanding:
 - **集成（ChatService）**：`ask` / `ask_stream` 先调 `understand_query(question, now=)`，
   把 `normalized` 交给 `AnswerService`；`queries` 行写 `lang` / `intent_class` 匿名特征，
   `raw_text` / `rewritten_text` 默认保持 NULL（FR-09-01 × FR-12-16）。审计仍用原问题哈希。
+
+---
+
+## 1·6. 查询改写 / Query Rewrite（FR-04-02）
+
+实现：`kb/retrieval/query_rewrite.py::rewrite_query(question, *, history=())`，
+纯函数、确定性规则；会话上下文由调用方显式传入，**默认不落库原文**（FR-12-16）。
+
+```python
+@dataclass(frozen=True)
+class QueryRewrite:
+    original: str
+    rewritten: str
+    is_follow_up: bool
+
+def rewrite_query(question: str, *, history: Sequence[str] = ()) -> QueryRewrite: ...
+```
+
+- **只改写追问**：以 `那/那么/还有/另外/换成` 开头，或以 `呢` 结尾（忽略尾部标点）。
+  独立问题原样返回（`is_follow_up=False`）。
+- **改写规则**：取上一轮（`history[-1]`）经 `split_question` 得到的主题词与问句后缀；
+  当前问句剥掉开头连接词后得到 fragment：`国际差旅` / `国际差旅的` → 组合成
+  `<fragment>的<上一轮主题><问句后缀>`。当前问句自带问句后缀时优先用它，否则用上一轮后缀。
+  示例：history `["我们的报销标准是什么？"]` + `"那国际差旅呢"` → `"国际差旅的报销标准是什么"`。
+- **历史窗口**：只取最近 `MAX_HISTORY_TURNS = 10` 轮（FR-05-10 的 10 轮记忆下限）。
+- **不猜**：上一轮没有可剥离的问句主题词（如 `"你好"`）时不改写，`is_follow_up=False`。
+- **集成**：`ChatService.ask` / `ask_stream` 接受可选 `history`（调用方提供的用户历史提问，
+  最近 10 轮）；顺序为 `understand_query(..., history=history)` → `rewrite_query(...)`，
+  传给 `AnswerService` 的是 `rewritten`。HTTP `POST /v1/ask`、`/v1/ask/stream` 的 JSON
+  body 可带可选 `history: string[]`（非法类型按 `invalid_request` 400）。`queries.raw_text` /
+  `rewritten_text` 默认保持 NULL（FR-12-16），审计仍用原问题哈希。
+- **边界**：服务端不保留会话原文；要实现服务端会话记忆需先有显式留存策略（FR-12-16 的
+  "客户显式开启留存"机制尚未实现）。
 
 ---
 
@@ -219,9 +252,11 @@ collection=None, config=None, environ=None)`
 - **两路召回当前在代码中顺序 `await`**（结果一样进入同一 `HybridRecall` 融合）；若需严格并行
   可改 `asyncio.gather`，不改变融合语义。
 - **缓存不按权限分区**（FR-04-14b 按 N-6 推迟，Q-17 待定）。
-- **查询改写/扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-02/03/10/11/12/13）
+- **查询扩展/时效加权/权威度加权/诊断面板/在线调优**（FR-04-03/10/11/12/13）
   尚未实现，不在本文档规格内。
-- 查询理解为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，不改变答案路径。
+- 查询理解与改写为确定性规则实现，不含 LLM 语义理解；意图类别当前只作匿名特征记录，
+  不改变答案路径。
+- 会话历史由调用方随请求提供（不落库原文）；服务端持久化会话记忆待 FR-12-16 显式留存机制。
 
 ---
 

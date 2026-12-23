@@ -57,14 +57,16 @@ async def _handle_ask(
     if request is None:
         await _json(send, 400, {"error": "invalid_request"})
         return
-    principal_id, tenant_id, question, channel, session_id = request
+    principal_id, tenant_id, question, channel, session_id, history = request
     if not principal_id:
         await _json(send, 401, {"error": "missing_principal"})
         return
 
     ctx = _context(principal_id, channel)
     try:
-        result = await service.ask(ctx, tenant_id, question, session_id=session_id, channel=channel)
+        result = await service.ask(
+            ctx, tenant_id, question, session_id=session_id, channel=channel, history=history
+        )
     except RateLimited as exc:
         await _rate_limited(send, exc)
         return
@@ -98,13 +100,15 @@ async def _handle_ask_stream(
     if request is None:
         await _json(send, 400, {"error": "invalid_request"})
         return
-    principal_id, tenant_id, question, channel, session_id = request
+    principal_id, tenant_id, question, channel, session_id, history = request
     if not principal_id:
         await _json(send, 401, {"error": "missing_principal"})
         return
 
     ctx = _context(principal_id, channel)
-    stream = service.ask_stream(ctx, tenant_id, question, session_id=session_id, channel=channel)
+    stream = service.ask_stream(
+        ctx, tenant_id, question, session_id=session_id, channel=channel, history=history
+    )
 
     # 先取第一个事件：限流/建查询失败时还能返回普通 JSON 错误，而不是半个 SSE。
     try:
@@ -154,7 +158,7 @@ def _context(principal_id: str, channel: str) -> DelegationContext:
 
 async def _read_request(
     receive: Receive, scope: dict[str, Any]
-) -> tuple[str | None, str, str, str, str | None] | None:
+) -> tuple[str | None, str, str, str, str | None, tuple[str, ...]] | None:
     headers = {
         key.decode("latin-1").lower(): value.decode("latin-1")
         for key, value in scope.get("headers", [])
@@ -166,12 +170,16 @@ async def _read_request(
         question = str(payload["question"])
     except (KeyError, TypeError, ValueError):
         return None
+    history_raw = payload.get("history", [])
+    if not isinstance(history_raw, list) or not all(isinstance(item, str) for item in history_raw):
+        return None
     return (
         headers.get("x-principal-id"),
         tenant_id,
         question,
         headers.get("x-channel", "api"),
         headers.get("x-session-id"),
+        tuple(history_raw),
     )
 
 
