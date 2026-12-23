@@ -2,37 +2,35 @@
 
 | | |
 | --- | --- |
-| 保存时间 | 2026-12-23T13:23:13+00:00 |
-| HEAD | `e56269bf1e2f`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
+| 保存时间 | 2026-12-23T13:24:44+00:00 |
+| HEAD | `48db55a9c2d4`（本 ck-save 提交后 master 领先该锚点 1 个提交，属预期） |
 | 工作区 | 干净 |
-| 单元测试 | 实跑：`471 passed, 2 skipped, 59 deselected`（0.95s，无需数据库） |
-| 集成测试 | 实跑：`59 passed, 473 deselected`（34.24s，`make up` 后；已应用迁移 0004~0007） |
+| 单元测试 | 实跑：`474 passed, 2 skipped, 59 deselected`（1.26s，无需数据库） |
+| 集成测试 | 实跑：`59 passed, 476 deselected`（31.76s，`make up` 后；已应用迁移 0004~0007） |
 
 ## 1. 手头这一步
 
-- **FR-14-07 人工干预机制**（`e56269b`）：
-  - 迁移 `migrations/0007_human_intervention.sql` 新增 `answer_takedowns` 表（表数 33；
-    Makefile/CI/progress 已同步）。
-  - `kb/governance/human_intervention.py`：
-    - `HumanInterventionService` + `InMemoryTakedownRepository` / `PostgresTakedownRepository`；
-    - `takedown_answer`（角色 knowledge_admin/system_admin/expert；幂等；审计 `answer_taken_down`）；
-    - 问答停用开关存 `service_settings` 键 `intervention.qa_kill_switches`，
-      `set_kill_switch` 审计 `qa_kill_switch_updated`，`match_disabled_qa` 大小写不敏感子串匹配；
-    - `record_blocked` 写 security 审计 `qa_class_disabled_blocked`。
-  - `ChatService.ask/ask_stream` 在禁答话题检查前先检查问答停用开关，命中拒绝
-    （refusal_reason=`qa_disabled`）并记安全审计；`build_chat_service_from_env` 已注入。
-  - `kb/api/admin_intervention.py`：答案下架/列表/停用开关接口；`admin_app.py` 已加
-    `/admin/intervention` 路由并注入 `build_admin_app_from_env`。
-  - 证据文档 `docs/tdd-human-intervention.md`；`.kb/decisions.md` 新增 A-39；
-    `docs/progress.md` 更新为 471 单测 / 59 集成 / 33 表。
+- **FR-14-01/02 备案辅助与材料输出**（`48db55a`）：
+  - `kb/governance/ai_filing.py`：
+    - `AiFilingService` + `PostgresFilingSourceRepository` / `InMemoryFilingSourceRepository`；
+    - 配置存 `service_settings` 键 `compliance.ai_filing_profile`（deployment_form、
+      public_facing、public_opinion_attributes、model_names、corpus_statement、
+      security_measures）；更新需默认设置写角色并写 `filing_profile_updated` 审计；
+    - `assess` 依据两个备案条件输出 `likely_not_applicable` / `likely_applicable`、
+      理由、清单与免责声明；
+    - `materials_for` 输出模型清单、语料说明、知识源授权依据/使用范围、安全措施与生成时间。
+  - `kb/api/admin_filing.py`：`GET /admin/compliance/filing`、
+    `PUT /admin/compliance/filing/profile`（agent 写 403）；
+  - `admin_app.py` 新增 `filing` 路由并置于 `compliance` 前（`/admin/compliance/filing*` 优先）；
+    `build_admin_app_from_env` 已注入。
+  - 证据文档 `docs/tdd-ai-filing.md`；`docs/progress.md` 更新为 474 单测 / 59 集成。
 
 ## 2. 试过并否决的
 
 | 方案 | 为什么否决 |
 | --- | --- |
-| 答案下架直接删除/改写 answers 行 | 会破坏审计与引用快照证据；改为独立 `answer_takedowns` 状态表 + 审计 |
-| 紧急停用新做一套与禁答话题重复的匹配 | 复用了服务层关键词匹配思路但独立设置键/审计动作，便于区分普通禁答与紧急停用 |
-| 答案下架仅写 audit_log 不落表 | 列表查询与幂等判断需要结构化主键，audit 只追加不适合做主状态 |
+| 备案判定直接给“是否需备案”结论 | 法规有适用性前提，产品只做辅助提示与材料草稿，输出理由+免责声明由客户法务确认 |
+| 材料直接读环境变量拼模型清单 | 模型清单与语料说明属客户申报配置，落 `service_settings` 可审计修改 |
 
 （更早的否决记录见 `git log -p .kb/checkpoint.md`；A-29/A-32/A-33/A-35~A-39 的结论在 `.kb/decisions.md`。）
 
@@ -53,9 +51,9 @@ git push origin master
 .venv/bin/pytest -m integration -q
 ```
 
-- FR-14 剩余：FR-14-01/02 备案适用性判定与备案材料输出（P1）、FR-14-10 特殊场景（P2）。
-- 之后：FR-15-01/02 结构化日志与 trace、FR-15-04 删除链路实时可观测、FR-15-06~08；
-  Q-16 评测集到位后标定参数。本节列出候选，不代表已排期。
+- FR-14 剩余仅 **FR-14-10 未成年人与特殊场景**（P2，需求未给具体策略）。
+- 之后可选：FR-15-01/02 结构化日志与全链路 trace、FR-15-04 删除链路实时可观测、
+  FR-15-06~08；Q-16 评测集到位后标定参数。需先确认优先级。
 
 ## 5. 本次会话未解决的疑问
 
