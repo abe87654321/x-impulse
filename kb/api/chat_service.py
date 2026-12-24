@@ -182,14 +182,24 @@ class ChatService:
         return await self._content_safety.rules_for(tenant_id)
 
     async def _resolve_generation_params(
-        self, ctx: DelegationContext, tenant_id: str
+        self,
+        ctx: DelegationContext,
+        tenant_id: str,
+        lang: str | None = None,
     ) -> GenerationParams | None:
-        if self._retrieval_settings is None:
-            return None
-        cohort_key = ctx.principal.id if ctx.principal is not None else None
-        return await self._retrieval_settings.generation_params_for(
-            tenant_id, cohort_key=cohort_key
-        )
+        params: GenerationParams | None = None
+        if self._retrieval_settings is not None:
+            cohort_key = ctx.principal.id if ctx.principal is not None else None
+            params = await self._retrieval_settings.generation_params_for(
+                tenant_id, cohort_key=cohort_key
+            )
+        if lang in {"zh", "en"}:
+            return (
+                replace(params, language=lang)
+                if params is not None
+                else GenerationParams(language=lang)
+            )
+        return params
 
     async def _retain_enabled(self, tenant_id: str) -> bool:
         if self._privacy_settings is not None:
@@ -277,9 +287,7 @@ class ChatService:
                 tenant_id, query_id=query_id, topic=topic, principal_id=principal_id
             )
 
-    async def _match_curated(
-        self, tenant_id: str, question: str
-    ) -> CuratedQaRecord | None:
+    async def _match_curated(self, tenant_id: str, question: str) -> CuratedQaRecord | None:
         if self._curated_qa is None:
             return None
         return await self._curated_qa.match(tenant_id, question)
@@ -331,6 +339,7 @@ class ChatService:
         session_id: str | None = None,
         channel: str = "api",
         history: Sequence[str] = (),
+        lang: str | None = None,
     ) -> ChatResult:
         now = self._clock()
         session = session_id or f"sess_{uuid.uuid4().hex}"
@@ -471,7 +480,7 @@ class ChatService:
                 answer=answer,
             )
 
-        generation = await self._resolve_generation_params(ctx, tenant_id)
+        generation = await self._resolve_generation_params(ctx, tenant_id, lang)
         started = time.monotonic()
         retrieve_started = time.monotonic()
         token = set_generation_params(generation)
@@ -526,6 +535,7 @@ class ChatService:
         session_id: str | None = None,
         channel: str = "api",
         history: Sequence[str] = (),
+        lang: str | None = None,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """SSE 流：逐句输出已通过引用绑定校验的句子（FR-05-12 / FR-05-05a）。"""
         now = self._clock()
@@ -725,7 +735,7 @@ class ChatService:
             )
             return
 
-        generation = await self._resolve_generation_params(ctx, tenant_id)
+        generation = await self._resolve_generation_params(ctx, tenant_id, lang)
         rules = await self._resolve_content_rules(tenant_id)
         token = set_generation_params(generation)
         trace_token = set_current_trace(trace) if trace is not None else None

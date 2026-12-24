@@ -49,13 +49,9 @@ class UserLibraryRepository(Protocol):
         self, tenant_id: str, principal_id: str, answer_id: str, created_at: datetime
     ) -> FavoriteRecord: ...
 
-    async def list_favorites(
-        self, tenant_id: str, principal_id: str
-    ) -> list[FavoriteRecord]: ...
+    async def list_favorites(self, tenant_id: str, principal_id: str) -> list[FavoriteRecord]: ...
 
-    async def remove_favorite(
-        self, tenant_id: str, principal_id: str, answer_id: str
-    ) -> bool: ...
+    async def remove_favorite(self, tenant_id: str, principal_id: str, answer_id: str) -> bool: ...
 
     async def history(
         self, tenant_id: str, principal_id: str, *, limit: int
@@ -83,9 +79,7 @@ class InMemoryUserLibraryRepository:
             "answer_text": answer_text,
         }
 
-    def add_history(
-        self, tenant_id: str, principal_id: str, item: dict[str, object]
-    ) -> None:
+    def add_history(self, tenant_id: str, principal_id: str, item: dict[str, object]) -> None:
         self._history.setdefault((tenant_id, principal_id), []).append(item)
 
     async def load_answer(self, tenant_id: str, answer_id: str) -> dict[str, object] | None:
@@ -101,16 +95,12 @@ class InMemoryUserLibraryRepository:
             answer_id=answer_id,
             created_at=created_at,
             query_id=None if answer.get("query_id") is None else str(answer["query_id"]),
-            answer_text=(
-                None if answer.get("answer_text") is None else str(answer["answer_text"])
-            ),
+            answer_text=(None if answer.get("answer_text") is None else str(answer["answer_text"])),
         )
         self._favorites[(tenant_id, principal_id, answer_id)] = record
         return record
 
-    async def list_favorites(
-        self, tenant_id: str, principal_id: str
-    ) -> list[FavoriteRecord]:
+    async def list_favorites(self, tenant_id: str, principal_id: str) -> list[FavoriteRecord]:
         items = [
             item
             for key, item in self._favorites.items()
@@ -119,12 +109,8 @@ class InMemoryUserLibraryRepository:
         items.sort(key=lambda item: (item.created_at, item.answer_id), reverse=True)
         return items
 
-    async def remove_favorite(
-        self, tenant_id: str, principal_id: str, answer_id: str
-    ) -> bool:
-        return (
-            self._favorites.pop((tenant_id, principal_id, answer_id), None) is not None
-        )
+    async def remove_favorite(self, tenant_id: str, principal_id: str, answer_id: str) -> bool:
+        return self._favorites.pop((tenant_id, principal_id, answer_id), None) is not None
 
     async def history(
         self, tenant_id: str, principal_id: str, *, limit: int
@@ -159,8 +145,8 @@ WHERE tenant_id = $1 AND principal_id = $2 AND answer_id = $3
 RETURNING answer_id
 """
 _HISTORY_SQL = """
-SELECT q.query_id, q.raw_text, q.created_at, a.answer_id, a.text AS answer_text,
-       a.refused
+SELECT q.query_id, q.session_id, q.raw_text, q.created_at, a.answer_id,
+       a.text AS answer_text, a.refused
 FROM queries q
 LEFT JOIN LATERAL (
     SELECT a.answer_id, a.text, a.refused
@@ -213,9 +199,7 @@ class PostgresUserLibraryRepository:
             answer_text=None if answer is None else str(answer["answer_text"]),
         )
 
-    async def list_favorites(
-        self, tenant_id: str, principal_id: str
-    ) -> list[FavoriteRecord]:
+    async def list_favorites(self, tenant_id: str, principal_id: str) -> list[FavoriteRecord]:
         conn = await asyncpg.connect(self._dsn)
         try:
             rows = await conn.fetch(_LIST_FAVORITES_SQL, tenant_id, principal_id)
@@ -228,21 +212,15 @@ class PostgresUserLibraryRepository:
                 answer_id=str(row["answer_id"]),
                 created_at=row["created_at"],
                 query_id=None if row["query_id"] is None else str(row["query_id"]),
-                answer_text=(
-                    None if row["answer_text"] is None else str(row["answer_text"])
-                ),
+                answer_text=(None if row["answer_text"] is None else str(row["answer_text"])),
             )
             for row in rows
         ]
 
-    async def remove_favorite(
-        self, tenant_id: str, principal_id: str, answer_id: str
-    ) -> bool:
+    async def remove_favorite(self, tenant_id: str, principal_id: str, answer_id: str) -> bool:
         conn = await asyncpg.connect(self._dsn)
         try:
-            row = await conn.fetchrow(
-                _REMOVE_FAVORITE_SQL, tenant_id, principal_id, answer_id
-            )
+            row = await conn.fetchrow(_REMOVE_FAVORITE_SQL, tenant_id, principal_id, answer_id)
         finally:
             await conn.close()
         return row is not None
@@ -258,11 +236,10 @@ class PostgresUserLibraryRepository:
         return [
             {
                 "query_id": str(row["query_id"]),
+                "session_id": (None if row["session_id"] is None else str(row["session_id"])),
                 "raw_text": None if row["raw_text"] is None else str(row["raw_text"]),
                 "answer_id": None if row["answer_id"] is None else str(row["answer_id"]),
-                "answer_text": (
-                    None if row["answer_text"] is None else str(row["answer_text"])
-                ),
+                "answer_text": (None if row["answer_text"] is None else str(row["answer_text"])),
                 "refused": False if row["refused"] is None else bool(row["refused"]),
                 "created_at": row["created_at"].isoformat(),
             }
@@ -298,18 +275,12 @@ class UserLibraryService:
         owner = str(answer.get("owner", ""))
         if owner != principal_id and not any(r in self._privileged for r in roles):
             raise SettingsWriteDenied("仅答案提问人可收藏该答案")
-        return await self._repo.add_favorite(
-            tenant_id, principal_id, answer_id, self._clock()
-        )
+        return await self._repo.add_favorite(tenant_id, principal_id, answer_id, self._clock())
 
-    async def list_favorites(
-        self, tenant_id: str, principal_id: str
-    ) -> list[FavoriteRecord]:
+    async def list_favorites(self, tenant_id: str, principal_id: str) -> list[FavoriteRecord]:
         return await self._repo.list_favorites(tenant_id, principal_id)
 
-    async def remove_favorite(
-        self, tenant_id: str, principal_id: str, answer_id: str
-    ) -> bool:
+    async def remove_favorite(self, tenant_id: str, principal_id: str, answer_id: str) -> bool:
         return await self._repo.remove_favorite(tenant_id, principal_id, answer_id)
 
     async def history(

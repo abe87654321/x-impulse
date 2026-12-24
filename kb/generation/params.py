@@ -15,6 +15,7 @@ from dataclasses import dataclass
 class GenerationParams:
     temperature: float = 0.0
     max_tokens: int | None = None
+    language: str | None = None
 
 
 _CURRENT: ContextVar[GenerationParams | None] = ContextVar("generation_params", default=None)

@@ -14,4 +14,8 @@ build/
 .env.local
 *.log
 .opencode/node_modules/
+web/node_modules/
+web/dist/
+web/playwright-report/
+web/test-results/
 kb-rag-v*.tar.gz

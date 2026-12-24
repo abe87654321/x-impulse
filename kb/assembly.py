@@ -17,6 +17,7 @@ from kb.api.answer_access import AnswerAccessService, PostgresAnswerAccessReposi
 from kb.api.app import ASGIApp, create_app
 from kb.api.channel_outbound import build_channel_senders_from_env
 from kb.api.chat_service import ChatService, retain_raw_questions_from_env
+from kb.api.frontend import compose_web_app
 from kb.api.session_export import PostgresSessionExportRepository, SessionExportService
 from kb.api.user_library import PostgresUserLibraryRepository, UserLibraryService
 from kb.audit.writer import build_audit_store_from_env
@@ -211,9 +212,7 @@ def build_chat_service_from_env(
         retain_raw_questions=retain_raw_questions_from_env(env),
         privacy_settings=PrivacySettingsService(settings_store, audit=audit_store),
         content_safety=ContentSafetyService(settings_store),
-        curated_qa=CuratedQaService(
-            PostgresCuratedQaRepository(resolved_dsn), audit=audit_store
-        ),
+        curated_qa=CuratedQaService(PostgresCuratedQaRepository(resolved_dsn), audit=audit_store),
         ai_compliance=AiComplianceService(settings_store, audit=audit_store),
         human_intervention=HumanInterventionService(
             PostgresTakedownRepository(resolved_dsn),
@@ -258,12 +257,8 @@ def build_admin_app_from_env(
         retrieval=RetrievalSettingsService(settings_store),
         content_safety=ContentSafetyService(settings_store),
         privacy=PrivacySettingsService(settings_store, audit=audit_store),
-        feedback=FeedbackService(
-            PostgresFeedbackRepository(resolved_dsn), audit=audit_store
-        ),
-        curated_qa=CuratedQaService(
-            PostgresCuratedQaRepository(resolved_dsn), audit=audit_store
-        ),
+        feedback=FeedbackService(PostgresFeedbackRepository(resolved_dsn), audit=audit_store),
+        curated_qa=CuratedQaService(PostgresCuratedQaRepository(resolved_dsn), audit=audit_store),
         usage=UsageAnalyticsService(PostgresUsageAnalyticsRepository(resolved_dsn)),
         monitor=SystemMonitorService(PostgresSystemMonitorRepository(resolved_dsn)),
         gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
@@ -294,14 +289,10 @@ def build_admin_app_from_env(
             PostgresOperationsDashboardRepository(resolved_dsn),
             gaps=KnowledgeGapService(PostgresKnowledgeGapRepository(resolved_dsn)),
         ),
-        slo=SloService(
-            PostgresObservabilityRepository(resolved_dsn), settings=settings_store
-        ),
+        slo=SloService(PostgresObservabilityRepository(resolved_dsn), settings=settings_store),
         vector_health=VectorHealthService(
             QdrantVectorHealthProbe(
-                UrllibQdrantHealthTransport(
-                    env.get("KB_QDRANT_URL") or "http://localhost:6333"
-                )
+                UrllibQdrantHealthTransport(env.get("KB_QDRANT_URL") or "http://localhost:6333")
             )
             if env.get("KB_VECTOR_STORE", "").strip().lower() == "qdrant"
             else MemoryVectorHealthProbe()
@@ -352,11 +343,25 @@ def build_app_from_env(
         answer_access=AnswerAccessService(PostgresAnswerAccessRepository(resolved_dsn)),
         user_library=UserLibraryService(PostgresUserLibraryRepository(resolved_dsn)),
         channel_senders=build_channel_senders_from_env(env),
-        session_export=SessionExportService(
-            PostgresSessionExportRepository(resolved_dsn)
-        ),
+        session_export=SessionExportService(PostgresSessionExportRepository(resolved_dsn)),
         channel_signature_env=env,
     )
+
+
+def build_web_app_from_env(
+    answers: AnswerService,
+    *,
+    dsn: str | None = None,
+    retrieval: HybridRetrievalService | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> ASGIApp:
+    """组合用户 API、管理 API 与已构建前端静态资源（`KB_WEB_DIST`，默认 `web/dist`）。"""
+    env = os.environ if environ is None else environ
+    resolved_dsn = dsn or dsn_from_env()
+    user_app = build_app_from_env(answers, dsn=resolved_dsn, retrieval=retrieval, environ=env)
+    admin_app = build_admin_app_from_env(dsn=resolved_dsn, environ=env)
+    dist_dir = env.get("KB_WEB_DIST") or "web/dist"
+    return compose_web_app(user_app=user_app, admin_app=admin_app, dist_dir=dist_dir)
 
 
 def build_document_erasure_service_from_env(
@@ -431,6 +436,7 @@ __all__ = [
     "build_feedback_service_from_env",
     "build_hybrid_retrieval_service_from_env",
     "build_key_manager_from_env",
+    "build_web_app_from_env",
     "build_raw_store",
     "build_subject_indexer_from_env",
     "build_vector_store_from_env",

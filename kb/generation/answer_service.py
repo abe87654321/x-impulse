@@ -13,11 +13,13 @@ from typing import Protocol
 
 from kb.generation.citations import (
     DEFAULT_REFUSAL,
+    DEFAULT_REFUSAL_EN,
     Answer,
     CitationBinder,
     Generator,
     StreamEvent,
 )
+from kb.generation.params import current_generation_params
 from kb.governance.tracing import add_current_span
 from kb.identity.permissions import DelegationContext
 from kb.retrieval.models import RetrievedChunk
@@ -76,6 +78,12 @@ class AnswerService:
         result = await self.answer_with_evidence(ctx, question)
         return result.answer
 
+    def _refusal_text_for_request(self) -> str:
+        params = current_generation_params()
+        if self._refusal_text == DEFAULT_REFUSAL and params is not None and params.language == "en":
+            return DEFAULT_REFUSAL_EN
+        return self._refusal_text
+
     async def answer_with_evidence(self, ctx: DelegationContext, question: str) -> AnswerResult:
         """同 `answer`，但把召回证据一并带回，供调用方做抽取检测（FR-16-02）。"""
         retrieval_started = time.monotonic()
@@ -85,7 +93,7 @@ class AnswerService:
             (time.monotonic() - retrieval_started) * 1000,
             {"evidence_count": len(evidence)},
         )
-        binder = CitationBinder(evidence, refusal_text=self._refusal_text)
+        binder = CitationBinder(evidence, refusal_text=self._refusal_text_for_request())
         if not evidence:
             return AnswerResult(answer=binder.bind(""), evidence=evidence)
         generation_started = time.monotonic()
@@ -113,7 +121,7 @@ class AnswerService:
             (time.monotonic() - retrieval_started) * 1000,
             {"evidence_count": len(evidence), "stream": True},
         )
-        binder = CitationBinder(evidence, refusal_text=self._refusal_text)
+        binder = CitationBinder(evidence, refusal_text=self._refusal_text_for_request())
         if not evidence:
             return PreparedStream(evidence=evidence, events=binder.bind_stream(_empty()))
         tokens = self._token_stream(question, evidence)

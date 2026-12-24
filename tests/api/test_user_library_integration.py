@@ -66,14 +66,13 @@ def test_user_library_postgres_favorites_history_and_ownership():
         with pytest.raises(SettingsWriteDenied):
             asyncio.run(service.add_favorite(TENANT, "bob", "ans_lib"))
         allowed = asyncio.run(
-            service.add_favorite(
-                TENANT, "admin", "ans_lib", roles=[ROLE_KNOWLEDGE_ADMIN]
-            )
+            service.add_favorite(TENANT, "admin", "ans_lib", roles=[ROLE_KNOWLEDGE_ADMIN])
         )
         assert allowed.answer_id == "ans_lib"
 
         history = asyncio.run(service.history(TENANT, "alice"))
         assert history[0]["query_id"] == "qry_lib"
+        assert history[0]["session_id"] == "sess_lib"
         assert history[0]["answer_text"] == "OA 申请"
         assert asyncio.run(service.remove_favorite(TENANT, "alice", "ans_lib")) is True
         assert asyncio.run(service.remove_favorite(TENANT, "alice", "ans_lib")) is False

@@ -21,6 +21,9 @@ from typing import Literal, Protocol
 from kb.retrieval.models import ChunkRecord, RetrievedChunk
 
 DEFAULT_REFUSAL = "知识库中未找到足够依据，无法回答该问题。"
+DEFAULT_REFUSAL_EN = (
+    "No sufficient evidence was found in the knowledge base to answer this question."
+)
 
 _MARKER_RE = re.compile(r"\[\s*(\d+)\s*\]")
 _SENTENCE_END = frozenset("。！？!?；;\n")
@@ -96,15 +99,25 @@ def split_sentences(text: str) -> list[str]:
     return sentences
 
 
-def build_prompt(question: str, evidence: Sequence[RetrievedChunk]) -> str:
+def build_prompt(
+    question: str,
+    evidence: Sequence[RetrievedChunk],
+    *,
+    language: str | None = None,
+) -> str:
     """给模型的最小约束提示。证据编号与 CitationBinder 的解析规则一致。"""
     blocks = []
     for index, item in enumerate(evidence, start=1):
         record = item.record
         blocks.append(f"[{index}] ({record.title}) {record.content}")
     joined = "\n\n".join(blocks)
+    language_line = ""
+    if language == "en":
+        language_line = "Answer in English. "
+    elif language == "zh":
+        language_line = "请用中文回答。"
     return (
-        "只使用下列证据回答，不得引入外部知识。\n"
+        f"{language_line}只使用下列证据回答，不得引入外部知识。\n"
         "每个事实性句子末尾必须标注所依据的证据编号，例如 [1] 或 [2][3]。\n"
         "没有证据支撑的句子不要输出。\n\n"
         f"问题：{question}\n\n证据：\n{joined}"
@@ -160,6 +173,9 @@ class CitationBinder:
                 # 句末恰好落在缓冲末尾时先等下一个 token：
                 # 引用标记可能紧随标点、在下一次输出里才到达。
                 if end is None or end == len(buffer):
+                    break
+                # 引用标记可能被 token 拆开（如 "[", "1", "]"）：等待补齐再切句。
+                if _incomplete_marker_tail(buffer, end):
                     break
                 raw_sentence, buffer = buffer[:end], buffer[end:]
                 bound = self._bind_sentence(raw_sentence, index)
@@ -250,6 +266,14 @@ def _first_sentence_end(buffer: str) -> int | None:
     return None
 
 
+def _incomplete_marker_tail(text: str, position: int) -> bool:
+    """句末之后已经出现 `[` 或 `[12` 这类尚未闭合的引用标记前缀。"""
+    tail = text[position:]
+    if not tail:
+        return False
+    return _INCOMPLETE_MARKER_RE.fullmatch(tail) is not None
+
+
 def _absorb_markers(text: str, position: int) -> int:
     """把句末标点后紧跟的 [n] 标记并入当前句。"""
     end = position
@@ -260,12 +284,16 @@ def _absorb_markers(text: str, position: int) -> int:
         end = match.end()
 
 
+_INCOMPLETE_MARKER_RE = re.compile(r"\[\d*")
+
+
 __all__ = [
     "Answer",
     "BoundSentence",
     "Citation",
     "CitationBinder",
     "DEFAULT_REFUSAL",
+    "DEFAULT_REFUSAL_EN",
     "Generator",
     "StreamEvent",
     "build_prompt",

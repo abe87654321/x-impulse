@@ -76,8 +76,12 @@ class OpenAICompatibleGenerator:
     def _request(
         self, question: str, evidence: Sequence[RetrievedChunk], *, stream: bool
     ) -> tuple[dict[str, str], bytes]:
-        prompt = build_prompt(question, evidence)
         params = current_generation_params()
+        prompt = build_prompt(
+            question,
+            evidence,
+            language=None if params is None else params.language,
+        )
         temperature: object = 0 if params is None else params.temperature
         payload: dict[str, object] = {
             "model": self._config.model,

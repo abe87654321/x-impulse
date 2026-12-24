@@ -1,5 +1,5 @@
 # 常用命令。编码 agent 也读这个文件来知道怎么跑测试。
-.PHONY: help dev up down reset migrate test test-unit test-int lint typecheck schema-check clean
+.PHONY: help dev up down reset migrate test test-unit test-int lint typecheck schema-check clean web-install web-build web-test web-lint web-typecheck
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -50,6 +50,21 @@ schema-check: ## 验证建表数与 TD-01 一致
 	echo "建表数：$$COUNT"; \
 	test "$$COUNT" -eq 36 || { echo "表数不是 36，schema 与 TD-01 不一致"; exit 1; }
 
+web-install: ## 安装前端依赖（web/）
+	cd web && npm ci
+
+web-build: ## 构建前端静态产物到 web/dist
+	cd web && npm run build
+
+web-test: ## 前端单元/组件测试
+	cd web && npm run test
+
+web-lint: ## 前端 lint
+	cd web && npm run lint
+
+web-typecheck: ## 前端类型检查
+	cd web && npm run typecheck
+
 clean: ## 清缓存
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-	rm -rf .pytest_cache .mypy_cache .ruff_cache
+	rm -rf .pytest_cache .mypy_cache .ruff_cache web/playwright-report web/test-results

@@ -76,6 +76,10 @@ def create_app(
             await _json(send, 200, {"status": "ok"})
             return
 
+        if method == "GET" and path == "/v1/me":
+            await _handle_me(scope, send)
+            return
+
         if method == "GET" and path in {"/", "/portal"}:
             await _html(send, PORTAL_HTML)
             return
@@ -145,6 +149,36 @@ def create_app(
     return app
 
 
+async def _handle_me(
+    scope: dict[str, Any],
+    send: Send,
+) -> None:
+    """身份引导：只读返回网关注入的身份头；缺失即拒绝（I-10）。"""
+    headers = {
+        key.decode("latin-1").lower(): value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+    }
+    principal_id = headers.get("x-principal-id")
+    if not principal_id:
+        await _json(send, 401, {"error": "missing_principal"})
+        return
+    tenant_id = headers.get("x-tenant-id", "")
+    if not tenant_id:
+        await _json(send, 400, {"error": "missing_tenant"})
+        return
+    roles = [role.strip() for role in headers.get("x-roles", "").split(",") if role.strip()]
+    await _json(
+        send,
+        200,
+        {
+            "principal_id": principal_id,
+            "tenant_id": tenant_id,
+            "roles": roles,
+            "channel": headers.get("x-channel", "api"),
+        },
+    )
+
+
 async def _handle_metrics(
     observability: ObservabilityService | None,
     scope: dict[str, Any],
@@ -166,9 +200,7 @@ async def _handle_metrics(
         {
             "type": "http.response.start",
             "status": 200,
-            "headers": [
-                (b"content-type", b"text/plain; version=0.0.4; charset=utf-8")
-            ],
+            "headers": [(b"content-type", b"text/plain; version=0.0.4; charset=utf-8")],
         }
     )
     await send({"type": "http.response.body", "body": text.encode("utf-8")})
@@ -184,15 +216,24 @@ async def _handle_ask(
     if request is None:
         await _json(send, 400, {"error": "invalid_request"})
         return
-    principal_id, tenant_id, question, channel, session_id, history = request
+    principal_id, tenant_id, question, channel, session_id, history, lang = request
     if not principal_id:
         await _json(send, 401, {"error": "missing_principal"})
         return
 
     ctx = _context(principal_id, channel)
+    ask_kwargs: dict[str, Any] = {}
+    if lang is not None:
+        ask_kwargs["lang"] = lang
     try:
         result = await service.ask(
-            ctx, tenant_id, question, session_id=session_id, channel=channel, history=history
+            ctx,
+            tenant_id,
+            question,
+            session_id=session_id,
+            channel=channel,
+            history=history,
+            **ask_kwargs,
         )
     except RateLimited as exc:
         await _rate_limited(send, exc)
@@ -227,14 +268,23 @@ async def _handle_ask_stream(
     if request is None:
         await _json(send, 400, {"error": "invalid_request"})
         return
-    principal_id, tenant_id, question, channel, session_id, history = request
+    principal_id, tenant_id, question, channel, session_id, history, lang = request
     if not principal_id:
         await _json(send, 401, {"error": "missing_principal"})
         return
 
     ctx = _context(principal_id, channel)
+    stream_kwargs: dict[str, Any] = {}
+    if lang is not None:
+        stream_kwargs["lang"] = lang
     stream = service.ask_stream(
-        ctx, tenant_id, question, session_id=session_id, channel=channel, history=history
+        ctx,
+        tenant_id,
+        question,
+        session_id=session_id,
+        channel=channel,
+        history=history,
+        **stream_kwargs,
     )
 
     # 先取第一个事件：限流/建查询失败时还能返回普通 JSON 错误，而不是半个 SSE。
@@ -363,9 +413,7 @@ async def _handle_answer_lookup(
         return
     roles = [r.strip() for r in headers.get("x-roles", "").split(",") if r.strip()]
     try:
-        data = await answer_access.get(
-            tenant_id, answer_id, principal, roles=roles
-        )
+        data = await answer_access.get(tenant_id, answer_id, principal, roles=roles)
     except AnswerNotFound:
         await _json(send, 404, {"error": "answer_not_found"})
         return
@@ -495,9 +543,7 @@ async def _handle_user_library(
                 await _json(send, 400, {"error": "missing_tenant"})
                 return
             favorites = await user_library.list_favorites(tenant_id, principal)
-            await _json(
-                send, 200, {"favorites": [f.to_dict() for f in favorites]}
-            )
+            await _json(send, 200, {"favorites": [f.to_dict() for f in favorites]})
             return
         if method == "POST" and path == "/v1/favorites":
             body = json.loads(await _read_body(receive) or b"{}")
@@ -650,9 +696,7 @@ async def _handle_feedback(
         await _json(send, 400, {"error": "invalid_request"})
         return
     try:
-        record = await feedback.submit(
-            tenant_id, answer_id, principal_id, rating, reason
-        )
+        record = await feedback.submit(tenant_id, answer_id, principal_id, rating, reason)
     except FeedbackError as exc:
         await _json(send, 400, {"error": "invalid_feedback", "message": str(exc)})
         return
@@ -669,7 +713,7 @@ async def _handle_retrieval_diagnostics(
     if request is None:
         await _json(send, 400, {"error": "invalid_request"})
         return
-    principal_id, _tenant_id, question, channel, _session_id, history = request
+    principal_id, _tenant_id, question, channel, _session_id, history, _lang = request
     if not principal_id:
         await _json(send, 401, {"error": "missing_principal"})
         return
@@ -701,7 +745,7 @@ def _context(principal_id: str, channel: str) -> DelegationContext:
 
 async def _read_request(
     receive: Receive, scope: dict[str, Any]
-) -> tuple[str | None, str, str, str, str | None, tuple[str, ...]] | None:
+) -> tuple[str | None, str, str, str, str | None, tuple[str, ...], str | None] | None:
     headers = {
         key.decode("latin-1").lower(): value.decode("latin-1")
         for key, value in scope.get("headers", [])
@@ -716,6 +760,8 @@ async def _read_request(
     history_raw = payload.get("history", [])
     if not isinstance(history_raw, list) or not all(isinstance(item, str) for item in history_raw):
         return None
+    raw_lang = payload.get("lang")
+    lang = raw_lang if raw_lang in {"zh", "en"} else None
     return (
         headers.get("x-principal-id"),
         tenant_id,
@@ -723,6 +769,7 @@ async def _read_request(
         headers.get("x-channel", "api"),
         headers.get("x-session-id"),
         tuple(history_raw),
+        lang,
     )
 
 

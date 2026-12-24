@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Sequence
 from kb.generation.answer_service import AnswerService
 from kb.generation.citations import CitationBinder
 from kb.generation.extractive import ExtractiveGenerator
+from kb.generation.params import GenerationParams, generation_params_scope
 from kb.retrieval.models import RetrievedChunk
 from tests.retrieval.fakes import make_ctx, make_record
 
@@ -44,6 +45,28 @@ async def test_marker_arriving_in_later_token_stays_with_previous_sentence():
 
     assert [e.kind for e in events] == ["sentence"]
     assert events[0].text == "事实句。"
+    assert events[0].citations[0].chunk_id == "c1"
+
+
+async def test_marker_split_across_char_tokens_stays_with_previous_sentence():
+    binder = CitationBinder(_evidence("c1"))
+
+    events = [e async for e in binder.bind_stream(_tokens(["事实句。", "[", "1", "]"]))]
+
+    assert [e.kind for e in events] == ["sentence"]
+    assert events[0].text == "事实句。"
+    assert events[0].citations[0].chunk_id == "c1"
+
+
+async def test_extractive_char_stream_keeps_citation_binding():
+    binder = CitationBinder(_evidence("c1"))
+    generator = ExtractiveGenerator()
+    evidence = _evidence("c1")
+    tokens = generator.generate_stream("问题", evidence)
+
+    events = [e async for e in binder.bind_stream(tokens)]
+
+    assert [e.kind for e in events] == ["sentence"]
     assert events[0].citations[0].chunk_id == "c1"
 
 
@@ -134,6 +157,16 @@ async def test_answer_service_stream_refuses_without_consuming_model():
 
     assert [event.kind for event in events] == ["refusal"]
     assert generator.consumed is False
+
+
+async def test_english_language_context_localizes_refusal():
+    service = AnswerService(_Retriever([]), _StreamingGenerator(["不会输出[1]。"]))
+    with generation_params_scope(GenerationParams(language="en")):
+        prepared = await service.prepare_stream(make_ctx("alice"), "question")
+        events = [event async for event in prepared.events]
+
+    assert [event.kind for event in events] == ["refusal"]
+    assert events[0].text.startswith("No sufficient evidence")
 
 
 async def test_extractive_generator_stream_matches_buffered_output():

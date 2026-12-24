@@ -38,8 +38,71 @@ DATABASE_URL=postgresql://kb:dev@localhost:5433/kb .venv/bin/python -m kb.deploy
 ```bash
 .venv/bin/ruff check .
 .venv/bin/mypy kb
-.venv/bin/coverage run -m pytest -m "not integration" -q
-DATABASE_URL=postgresql://kb:dev@localhost:5433/kb .venv/bin/coverage run -a -m pytest -m integration -q
-.venv/bin/coverage report
+.venv/bin/pytest -m "not integration" -q
+DATABASE_URL=postgresql://kb:dev@localhost:5433/kb .venv/bin/pytest -m integration -q
+
+# 前端门禁
+cd web
+npm ci
+npm run lint
+npm run typecheck
+npm run test
+npm run build
 ```
-当前基线：mypy 144 文件 0 error；组合覆盖率 88%（单测 511 passed + 集成 68 passed）。
+当前基线：mypy 145 文件 0 error；单元 518 passed + 集成 70 passed；前端 Vitest 与 Playwright E2E 通过。
+
+## 4. 前端构建与托管（Phase 0/1）
+
+前端位于 `web/`（React + TypeScript + Vite + Tailwind v4 + 自建设计系统）。
+
+### 构建
+```bash
+cd web
+npm ci
+npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
+```
+生产镜像不需要 Node；只在构建阶段安装前端依赖。发布产物请带上完整 `web/dist`，不要引入任何外部 CDN/远程字体。
+
+### 托管方式
+1. **推荐：Nginx** 托管 `web/dist` 并反代 `/v1`、`/admin`、`/health`、`/metrics` 到后端；参考配置见 `deploy/nginx/demo.conf`（使用前必须按实际 IdP 替换身份注入段）。
+2. **单进程/演示**：后端直接托管 `web/dist`：
+   - 前端 UI 路由：`/portal`（员工门户）、`/console`（管理后台）、`/embed/sidebar`（坐席侧边栏）；
+   - 旧路径 `/admin`、`/admin/ui` 重定向到 `/console`；`/sidebar` 重定向到 `/embed/sidebar`；
+   - 静态目录可通过 `KB_WEB_DIST` 覆盖（默认 `web/dist`）；
+   - 本地演示服务入口：`KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000`。
+3. **本地 Vite 开发**：`cd web && npm run dev`；Vite proxy 会把 `/v1`、`/admin`、`/metrics` 转发到 `KB_API_URL`（默认 `http://127.0.0.1:8000`）并注入开发身份头（`KB_DEV_PRINCIPAL` / `KB_DEV_ROLES` / `KB_DEV_TENANT`，默认 `alice` / `system_admin` / `default`）。
+
+### 身份网关契约（必读）
+- 生产环境必须由网关/IdP 校验身份，并**先剥离客户端自带的** `x-principal-id`、`x-roles`、`x-tenant-id`、`x-actor-type`，再注入可信值；
+- 后端服务只监听内网/回环地址，不直接暴露给客户端，否则客户端可伪造身份头（I-10）；
+- 前端启动时调用 `GET /v1/me` 读取身份并据此展示用户/角色；缺失身份头返回 401；
+- 本地/非生产演示可用 `scripts/demo_identity_proxy.py`（仅绑定 `127.0.0.1`，禁止用于生产）：
+  ```bash
+  KB_DEMO_PRINCIPAL=alice KB_DEMO_ROLES=system_admin KB_DEMO_TENANT=default \
+    .venv/bin/python scripts/demo_identity_proxy.py --backend http://127.0.0.1:8000 --port 8080
+  ```
+
+### 前端相关 API 增量（向后兼容）
+- `GET /v1/me`：返回 `{principal_id, tenant_id, roles, channel}`；缺身份 401、缺租户 400。
+- `GET /v1/history` 返回项新增 `session_id`（用于会话导出链接）。
+- `/v1/ask` 与 `/v1/ask/stream` 支持可选 `lang: "zh" | "en"`：拒答文案与 OpenAI 兼容生成 prompt 语言提示随语言切换；抽取式生成器不翻译知识库原文。
+
+## 5. 浏览器 E2E
+
+需要 PostgreSQL、构建后的 `web/dist` 与演示数据：
+
+```bash
+# 1) 应用 schema + migrations 并准备演示数据
+python -m kb.demo web/e2e/fixtures/docs "报销时限是多久？"
+
+# 2) 启动后端
+KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000
+
+# 3) 运行 Playwright（本机已有 Chromium 时可指定路径）
+cd web
+KB_WEB_URL=http://127.0.0.1:8000 npx playwright test
+```
+
+CI 中 `web` job 运行 lint/typecheck/unit/build，`web-e2e` job 运行浏览器 E2E（Chromium + PostgreSQL + 演示数据）。
+
+> 注意：演示/E2E 数据会写入 `default` 租户的审计链；本地跑完 `kb.demo` 或 E2E 后若要跑 `pytest -m integration`，先 `make reset` 恢复空库（审计链测试假设 `audit_log` 为空）。
