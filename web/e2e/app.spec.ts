@@ -28,7 +28,7 @@ test.describe("portal", () => {
 
   test("shows unauthorized state when identity headers are missing", async ({ browser }) => {
     const context = await browser.newContext({
-      baseURL: process.env.KB_WEB_URL ?? "http://127.0.0.1:8000",
+      baseURL: process.env.KB_WEB_URL ?? "http://127.0.0.1:18090",
       extraHTTPHeaders: {
         "x-principal-id": "",
         "x-roles": "",

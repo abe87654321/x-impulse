@@ -59,8 +59,8 @@ cd web && npm ci && npm run lint && npm run typecheck && npm run test && npm run
 
 # 人工/E2E 演示（先种子数据再启动后端；结束后如需回归先 make reset）
 .venv/bin/python -m kb.demo web/e2e/fixtures/docs "报销时限是多久？"
-KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000
-cd web && KB_WEB_URL=http://127.0.0.1:8000 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/home/sunzhelin/.cache/ms-playwright/chromium-1248/chrome-linux-arm64/chrome npx playwright test
+KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 18090
+cd web && KB_WEB_URL=http://127.0.0.1:18090 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/home/sunzhelin/.cache/ms-playwright/chromium-1248/chrome-linux-arm64/chrome npx playwright test
 ```
 
 需读：`docs/superpowers/specs/2026-12-24-frontend-design.md` §7.2 / §12；`docs/deployment.md` §4~5。

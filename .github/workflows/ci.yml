@@ -141,11 +141,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://kb:dev@localhost:5432/kb
           KB_EMBEDDER: hashing
-          KB_WEB_URL: http://127.0.0.1:8000
+          KB_WEB_URL: http://127.0.0.1:18090
         run: |
-          uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000 &
+          uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 18090 &
           for i in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8000/health && break
+            curl -fsS http://127.0.0.1:18090/health && break
             sleep 1
           done
           cd web && npx playwright test

@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-const backend = process.env.KB_API_URL ?? "http://127.0.0.1:8000";
+const backend = process.env.KB_API_URL ?? "http://127.0.0.1:18090";
 const devIdentity = {
   "x-principal-id": process.env.KB_DEV_PRINCIPAL ?? "alice",
   "x-roles": process.env.KB_DEV_ROLES ?? "system_admin",

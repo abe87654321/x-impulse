@@ -1,7 +1,7 @@
 """仅限本地演示的身份头注入反向代理（stdlib only）。
 
 用法：
-    python scripts/demo_identity_proxy.py --backend http://127.0.0.1:8000 --port 8080
+    python scripts/demo_identity_proxy.py --backend http://127.0.0.1:18090 --port 18091
 
 仅绑定 127.0.0.1，从环境变量读取演示身份（KB_DEMO_PRINCIPAL / KB_DEMO_ROLES /
 KB_DEMO_TENANT / KB_DEMO_CHANNEL），并先剥离客户端自带的身份头再注入。
@@ -39,7 +39,7 @@ _HOP_BY_HOP = {
 
 
 class DemoIdentityProxyHandler(BaseHTTPRequestHandler):
-    backend = "http://127.0.0.1:8000"
+    backend = "http://127.0.0.1:18090"
     env: dict[str, str] = {}
 
     def _proxy(self) -> None:
@@ -110,9 +110,9 @@ class DemoIdentityProxyHandler(BaseHTTPRequestHandler):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="本地演示身份代理（仅 127.0.0.1）")
-    parser.add_argument("--backend", default="http://127.0.0.1:8000")
+    parser.add_argument("--backend", default="http://127.0.0.1:18090")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--port", type=int, default=18091)
     args = parser.parse_args(argv)
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("demo 代理只允许绑定回环地址")

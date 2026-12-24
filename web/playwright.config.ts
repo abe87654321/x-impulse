@@ -9,7 +9,7 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   use: {
-    baseURL: process.env.KB_WEB_URL ?? "http://127.0.0.1:8000",
+    baseURL: process.env.KB_WEB_URL ?? "http://127.0.0.1:18090",
     headless: true,
     viewport: { width: 1440, height: 900 },
     extraHTTPHeaders: {

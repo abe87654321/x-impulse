@@ -1,7 +1,7 @@
 """本地演示/联调用的 Web 服务入口（带前端静态托管）。
 
 用法：
-    KB_EMBEDDER=hashing web/.venv/bin/uvicorn scripts.demo_web_server:app --port 8000
+    KB_EMBEDDER=hashing web/.venv/bin/uvicorn scripts.demo_web_server:app --port 18090
 
 演示默认使用抽取式生成器与 hashing embedder（无外部模型）。生产部署请按
 `docs/deployment.md` 配置真实环境变量，并由网关/IdP 注入身份头。

@@ -69,8 +69,8 @@ npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
    - 前端 UI 路由：`/portal`（员工门户）、`/console`（管理后台）、`/embed/sidebar`（坐席侧边栏）；
    - 旧路径 `/admin`、`/admin/ui` 重定向到 `/console`；`/sidebar` 重定向到 `/embed/sidebar`；
    - 静态目录可通过 `KB_WEB_DIST` 覆盖（默认 `web/dist`）；
-   - 本地演示服务入口：`KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000`。
-3. **本地 Vite 开发**：`cd web && npm run dev`；Vite proxy 会把 `/v1`、`/admin`、`/metrics` 转发到 `KB_API_URL`（默认 `http://127.0.0.1:8000`）并注入开发身份头（`KB_DEV_PRINCIPAL` / `KB_DEV_ROLES` / `KB_DEV_TENANT`，默认 `alice` / `system_admin` / `default`）。
+   - 本地演示服务入口：`KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 18090`。
+3. **本地 Vite 开发**：`cd web && npm run dev`；Vite proxy 会把 `/v1`、`/admin`、`/metrics` 转发到 `KB_API_URL`（默认 `http://127.0.0.1:18090`）并注入开发身份头（`KB_DEV_PRINCIPAL` / `KB_DEV_ROLES` / `KB_DEV_TENANT`，默认 `alice` / `system_admin` / `default`）。
 
 ### 身份网关契约（必读）
 - 生产环境必须由网关/IdP 校验身份，并**先剥离客户端自带的** `x-principal-id`、`x-roles`、`x-tenant-id`、`x-actor-type`，再注入可信值；
@@ -79,7 +79,7 @@ npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
 - 本地/非生产演示可用 `scripts/demo_identity_proxy.py`（仅绑定 `127.0.0.1`，禁止用于生产）：
   ```bash
   KB_DEMO_PRINCIPAL=alice KB_DEMO_ROLES=system_admin KB_DEMO_TENANT=default \
-    .venv/bin/python scripts/demo_identity_proxy.py --backend http://127.0.0.1:8000 --port 8080
+    .venv/bin/python scripts/demo_identity_proxy.py --backend http://127.0.0.1:18090 --port 18091
   ```
 
 ### 前端相关 API 增量（向后兼容）
@@ -96,11 +96,11 @@ npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
 python -m kb.demo web/e2e/fixtures/docs "报销时限是多久？"
 
 # 2) 启动后端
-KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 8000
+KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 18090
 
 # 3) 运行 Playwright（本机已有 Chromium 时可指定路径）
 cd web
-KB_WEB_URL=http://127.0.0.1:8000 npx playwright test
+KB_WEB_URL=http://127.0.0.1:18090 npx playwright test
 ```
 
 CI 中 `web` job 运行 lint/typecheck/unit/build，`web-e2e` job 运行浏览器 E2E（Chromium + PostgreSQL + 演示数据）。
