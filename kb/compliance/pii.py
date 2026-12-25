@@ -17,9 +17,10 @@ from dataclasses import dataclass
 PII_NORM_VERSION = "pii-norm-v1"
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_ID_CARD_RE = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
-_PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-_BANK_CARD_RE = re.compile(r"(?<!\d)\d{16,19}(?!\d)")
+# 数字类 PII 不能嵌在字母数字混合串里（如随机 hex 的 query_id / content_hash）。
+_ID_CARD_RE = re.compile(r"(?<![0-9A-Za-z])\d{17}[\dXx](?![0-9A-Za-z])")
+_PHONE_RE = re.compile(r"(?<![0-9A-Za-z])1[3-9]\d{9}(?![0-9A-Za-z])")
+_BANK_CARD_RE = re.compile(r"(?<![0-9A-Za-z])\d{16,19}(?![0-9A-Za-z])")
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str], float], ...] = (
     ("email", _EMAIL_RE, 0.95),

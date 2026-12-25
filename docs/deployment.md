@@ -49,7 +49,7 @@ npm run typecheck
 npm run test
 npm run build
 ```
-当前基线：mypy 145 文件 0 error；单元 519 passed + 集成 70 passed；前端 Vitest 与 Playwright E2E 通过。
+当前基线：mypy 145 文件 0 error；单元 522 passed + 集成 70 passed；前端 Vitest 与 Playwright E2E 通过。
 
 ## 4. 前端构建与托管（Phase 0/1）
 

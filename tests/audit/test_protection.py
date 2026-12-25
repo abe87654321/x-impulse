@@ -115,6 +115,18 @@ async def test_pii_free_payload_passes_without_encryption():
     assert contains_pii({"note": "alice@example.com"}) is True
 
 
+async def test_hex_query_id_with_digit_run_is_not_treated_as_pii():
+    # 随机 hex 的 query_id 可能含 16-19 位连续数字；不得因此拒绝写审计链。
+    query_id = "qry_f8860c475a7b4f93977740544000774f"
+    payload = {"query_id": query_id, "text_hash": "a" * 64, "raw_retained": False}
+
+    assert contains_pii(payload) is False
+    assert (
+        await protect_payload(payload, tenant_id="t1", key_manager=None, subject_hasher=None)
+        == payload
+    )
+
+
 def test_factory_requires_complete_encryption_config():
     with pytest.raises(AuditPayloadError):
         build_audit_store_from_env(None, environ={"KB_KEK_BASE64": "AAAA"})

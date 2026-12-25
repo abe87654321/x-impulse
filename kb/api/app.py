@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -51,6 +52,7 @@ from kb.retrieval.diagnostics import RetrievalTraced, diagnose_retrieval
 Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[dict[str, Any], Receive, Send], Awaitable[None]]
+_logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -239,6 +241,7 @@ async def _handle_ask(
         await _rate_limited(send, exc)
         return
     except Exception:  # noqa: BLE001
+        _logger.exception("ask request failed")
         await _json(send, 500, {"error": "internal_error"})
         return
 
@@ -297,6 +300,7 @@ async def _handle_ask_stream(
         await _rate_limited(send, exc)
         return
     except Exception:  # noqa: BLE001
+        _logger.exception("ask stream failed before first event")
         await _json(send, 500, {"error": "internal_error"})
         return
 
@@ -315,6 +319,7 @@ async def _handle_ask_stream(
         async for event in stream:
             await _sse(send, event)
     except Exception:  # noqa: BLE001
+        _logger.exception("ask stream failed after first event")
         await _sse_event(send, "error", {"error": "internal_error"})
     finally:
         await stream.aclose()
