@@ -236,7 +236,12 @@ class PostgresDocumentStore:
             str(row["chunk_id"]): (str(row["content_hash"]), int(row["version"])) for row in rows
         }
         new_ids = [chunk.chunk_id for chunk in prepared.chunks]
+        missing_ids = sorted(set(existing) - set(new_ids))
         await conn.execute(_DELETE_MISSING_VECTORS_SQL, prepared.doc_id, new_ids)
+        # R-11：重切分后消失的 chunk 也必须在删除前把 citations.chunk_id 置空，
+        # 否则 FK citations_chunk_id_fkey 会阻断编辑后重传（保留快照字段）。
+        if missing_ids:
+            await conn.execute(_DETACH_CITATIONS_BY_ID_SQL, missing_ids)
         await conn.execute(_DELETE_MISSING_CHUNKS_SQL, prepared.doc_id, new_ids)
 
         for chunk in prepared.chunks:
