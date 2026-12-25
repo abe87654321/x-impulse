@@ -233,6 +233,27 @@ async def test_chunk_point_invalidation_on_cache_hit():
     assert {x.record.chunk_id for x in second} == {"c_2"}
 
 
+async def test_empty_candidates_are_not_cached_for_future_documents():
+    records = [make_record("c_a", doc_id="doc_a")]
+    perms = MapPermissions({"alice": frozenset({"doc_a"})})
+    backend = FakeBackend([])
+    cache = InMemoryQueryCache()
+    retriever = Retriever(
+        backend=backend,
+        repository=FakeRepository(records),
+        permissions=perms,
+        config=_config(),
+        cache=cache,
+    )
+
+    assert await retriever.retrieve(make_ctx(), "q", tenant_id="t1") == []
+    backend.records = records
+    found = await retriever.retrieve(make_ctx(), "q", tenant_id="t1")
+
+    assert [item.record.chunk_id for item in found] == ["c_a"]
+    assert backend.calls == 2
+
+
 async def test_cache_is_tenant_scoped():
     records = [
         make_record("c_t1", doc_id="doc_t1", tenant_id="t1"),

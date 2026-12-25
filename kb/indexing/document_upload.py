@@ -32,6 +32,7 @@ from kb.ingestion.source_authorization import (
     SourceUnauthorizedError,
 )
 from kb.ingestion.source_registry import PostgresSourceRegistry
+from kb.retrieval.cache import QueryCache
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 _SUPPORTED_SUFFIX_MIME = {
@@ -106,6 +107,7 @@ class DocumentUploadService:
         registry: PostgresSourceRegistry | None = None,
         raw_store: RawObjectStore | None = None,
         audit: AuditStore | None = None,
+        query_cache: QueryCache | None = None,
     ) -> None:
         resolved_dsn = dsn or dsn_from_env()
         self._store = store or PostgresDocumentStore(resolved_dsn)
@@ -116,6 +118,7 @@ class DocumentUploadService:
         self._collection = collection
         self._raw_store = raw_store
         self._audit = audit
+        self._query_cache = query_cache
 
     async def upload_document(
         self,
@@ -200,6 +203,9 @@ class DocumentUploadService:
             raise DocumentUploadError(str(exc)) from exc
         doc_id = make_document_id(source_id, name)
         if outcome.status == "indexed":
+            # 新增/编辑文档后旧查询缓存可能缺少新 chunk 或保留旧排序，整租户清空最稳妥。
+            if self._query_cache is not None:
+                await self._query_cache.clear(tenant_id)
             return UploadResult(doc_id=doc_id, status="indexed", created=outcome.created)
         if outcome.status == "skipped_unchanged":
             return UploadResult(doc_id=doc_id, status="skipped_unchanged", created=False)

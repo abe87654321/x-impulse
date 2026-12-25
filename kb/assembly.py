@@ -116,7 +116,7 @@ from kb.indexing.vector_store import (
 )
 from kb.ingestion.source_authorization import PostgresSourceAuthorizationChecker
 from kb.ingestion.source_registry import PostgresSourceRegistry
-from kb.retrieval.cache import build_query_cache_from_env
+from kb.retrieval.cache import QueryCache, build_query_cache_from_env
 from kb.retrieval.models import RetrievalConfig
 from kb.retrieval.pg_adapters import HybridRetrievalService, load_audience_allowlist
 from kb.retrieval.query_expansion import build_glossary_from_env
@@ -163,6 +163,7 @@ def build_hybrid_retrieval_service_from_env(
     collection: str | None = None,
     config: RetrievalConfig | None = None,
     environ: Mapping[str, str] | None = None,
+    query_cache: QueryCache | None = None,
 ) -> HybridRetrievalService:
     """装配异步混合检索服务。
 
@@ -188,7 +189,11 @@ def build_hybrid_retrieval_service_from_env(
         tenant_id=tenant_id,
         collection=collection or env.get("KB_COLLECTION") or "kb_chunks",
         config=config,
-        cache=build_query_cache_from_env(resolved_dsn, env),
+        cache=(
+            query_cache
+            if query_cache is not None
+            else build_query_cache_from_env(resolved_dsn, env)
+        ),
         reranker=reranker,
         settings=RetrievalSettingsService(PostgresSettingsStore(resolved_dsn)),
     )
@@ -239,16 +244,20 @@ def build_admin_app_from_env(
     environ: Mapping[str, str] | None = None,
     document_rerunner: SingleDocumentRerunner | None = None,
     eval_runner: EvaluationRunner | None = None,
+    query_cache: QueryCache | None = None,
 ) -> ASGIApp:
     """装配统一管理面应用（所有管理子模块挂到同一 ASGI 路由）。"""
     env = os.environ if environ is None else environ
     resolved_dsn = dsn or dsn_from_env()
     settings_store = PostgresSettingsStore(resolved_dsn)
     audit_store = build_audit_store_from_env(resolved_dsn, env)
+    cache = (
+        query_cache if query_cache is not None else build_query_cache_from_env(resolved_dsn, env)
+    )
     documents = DocumentAdminService(
         resolved_dsn,
         vector_store=build_vector_store_from_env(env),
-        query_cache=build_query_cache_from_env(resolved_dsn, env),
+        query_cache=cache,
         collection=env.get("KB_COLLECTION") or "kb_chunks",
         rerunner=document_rerunner,
     )
@@ -260,6 +269,7 @@ def build_admin_app_from_env(
         authorization=PostgresSourceAuthorizationChecker(resolved_dsn),
         raw_store=build_raw_store_from_env(env),
         audit=audit_store,
+        query_cache=cache,
     )
     return create_admin_app(
         sources=cast(SourceRegistryLike, PostgresSourceRegistry(resolved_dsn)),
@@ -366,12 +376,13 @@ def build_web_app_from_env(
     dsn: str | None = None,
     retrieval: HybridRetrievalService | None = None,
     environ: Mapping[str, str] | None = None,
+    query_cache: QueryCache | None = None,
 ) -> ASGIApp:
     """组合用户 API、管理 API 与已构建前端静态资源（`KB_WEB_DIST`，默认 `web/dist`）。"""
     env = os.environ if environ is None else environ
     resolved_dsn = dsn or dsn_from_env()
     user_app = build_app_from_env(answers, dsn=resolved_dsn, retrieval=retrieval, environ=env)
-    admin_app = build_admin_app_from_env(dsn=resolved_dsn, environ=env)
+    admin_app = build_admin_app_from_env(dsn=resolved_dsn, environ=env, query_cache=query_cache)
     dist_dir = env.get("KB_WEB_DIST") or "web/dist"
     return compose_web_app(user_app=user_app, admin_app=admin_app, dist_dir=dist_dir)
 

@@ -226,13 +226,15 @@ class Retriever:
             {"cache_hit": cached is not None},
         )
         recall: HybridRecall | None = None
-        if cached is not None:
+        if cached:
             cache_hit = True
             candidates = await self._load_cached(cached, flt)
         else:
             cache_hit = False
             candidates, recall = await self._recall_and_fuse(query, flt, fetch_k, cfg)
-            await self._cache.put(tenant_id, key, tuple(c.record.chunk_id for c in candidates))
+            # 空结果不缓存：同一问题在知识入库前问过时，入库后应能重新召回。
+            if candidates:
+                await self._cache.put(tenant_id, key, tuple(c.record.chunk_id for c in candidates))
 
         revalidate_started = time.monotonic()
         approved, rejected = await self._revalidate(ctx, candidates, memberships, fetch_k)

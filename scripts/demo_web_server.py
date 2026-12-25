@@ -19,6 +19,7 @@ from kb.generation.llm import (
     OpenAICompatibleGenerator,
     build_generator_from_env,
 )
+from kb.retrieval.cache import build_query_cache_from_env
 
 
 def _generator():  # noqa: ANN202 - Generator protocol from kb.generation.citations
@@ -38,9 +39,10 @@ def _generator():  # noqa: ANN202 - Generator protocol from kb.generation.citati
 
 def create_app():  # noqa: ANN201 - ASGIApp
     os.environ.setdefault("KB_EMBEDDER", "hashing")
-    retrieval = build_hybrid_retrieval_service_from_env()
+    cache = build_query_cache_from_env()
+    retrieval = build_hybrid_retrieval_service_from_env(query_cache=cache)
     answers = AnswerService(HybridRetrievalAdapter(retrieval), _generator())
-    return build_web_app_from_env(answers, retrieval=retrieval)
+    return build_web_app_from_env(answers, retrieval=retrieval, query_cache=cache)
 
 
 app = create_app()

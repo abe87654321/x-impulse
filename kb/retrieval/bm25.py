@@ -15,6 +15,8 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
+
 _LATIN_RE = re.compile(r"[a-zA-Z0-9_]+")
 
 
@@ -26,6 +28,19 @@ def tokenize(text: str) -> list[str]:
             tokens.append(char)
     tokens.extend(match.group(0).lower() for match in _LATIN_RE.finditer(text))
     return tokens
+
+
+def lexical_terms(text: str) -> list[str]:
+    """排序用词项：在逐字 token 基础上追加 CJK 二元组，近似中文短语匹配。
+
+    `tokenize` 保持逐字输出（现有调用/测试约定）；BM25 排序用本函数，
+    使“报销时限”这类连续词比孤立高频字（如长篇表格里的“报销”）更有区分度。
+    """
+    terms = tokenize(text)
+    for match in _CJK_RUN_RE.finditer(text):
+        run = match.group(0)
+        terms.extend(run[index : index + 2] for index in range(len(run) - 1))
+    return terms
 
 
 @dataclass(frozen=True)
@@ -43,11 +58,11 @@ def rank(
 ) -> list[tuple[str, float]]:
     """返回 (doc_id, score) 按分数降序，只保留正分。"""
     cfg = config or Bm25Config()
-    query_terms = list(dict.fromkeys(tokenize(query)))
+    query_terms = list(dict.fromkeys(lexical_terms(query)))
     if not query_terms or not documents or limit <= 0:
         return []
 
-    tokenized = [(doc_id, tokenize(text)) for doc_id, text in documents]
+    tokenized = [(doc_id, lexical_terms(text)) for doc_id, text in documents]
     total = len(tokenized)
     avg_len = sum(len(tokens) for _, tokens in tokenized) / total if total else 0.0
     if avg_len == 0:
@@ -92,4 +107,4 @@ def _is_cjk(char: str) -> bool:
     )
 
 
-__all__ = ["Bm25Config", "rank", "tokenize"]
+__all__ = ["Bm25Config", "lexical_terms", "rank", "tokenize"]

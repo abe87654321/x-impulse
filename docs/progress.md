@@ -8,7 +8,7 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `522 passed, 2 skipped`（无需数据库） |
+| 单元测试 | `526 passed, 2 skipped`（无需数据库） |
 | 集成测试 | `70 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
 | 前端 | `web/`（React + TS + Vite + Tailwind + 自建设计系统）：员工门户、管理后台 P0、坐席侧边栏；Vitest 7 + Playwright E2E 14 |
 | 数据库 | 36 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
@@ -77,9 +77,10 @@
 - 坐席侧边栏 `/embed/sidebar`：独立轻量入口，流式回答与引用。
 - 后端最小配套：`GET /v1/me`、`kb/api/frontend.py` 静态托管/SPA 回退/组合层、`/v1/history` 增加 `session_id`、可选 `lang` 答案语言支持、`scripts/demo_web_server.py`、`scripts/demo_identity_proxy.py`、`deploy/nginx/demo.conf`。
 - 修复审计 PII 误判：随机 hex 的 query_id/answer_id 中连续 16–19 位数字会被当成银行卡号，导致无加密配置时审计写入失败、提问返回 `internal_error`（`kb/compliance/pii.py` 数字类规则改为字母数字边界；新增回归测试）。
+- 检索/回答质量修复：BM25 排序加入 CJK 二元组（`lexical_terms`，不改 `tokenize` 契约）；抽取式生成器改为挑与问题最相关的行并带上下文，不再拼接整 chunks；空召回不写缓存；上传/重编辑后清理租户检索缓存（共享同一 QueryCache 实例）。
 - 手动上传文档（FR-01-07）：`POST /admin/documents/upload`（txt/md/markdown，≤2MB，绑定已有知识源且要求已登记授权依据；复用解析/规范化/切分/索引流水线），文档管理页新增「上传文档」入口。
 - 修复流式引用绑定 bug：引用标记被逐字 token 拆成 `[` / `1` / `]` 时丢句导致误拒答（`kb/generation/citations.py` + 回归测试）。
-- 测试：`pytest -m "not integration"` 522 passed；前端 Vitest 7 passed；Playwright E2E 14 passed；`ruff check .`、`mypy kb`、`npm run lint/typecheck/build` 全绿。
+- 测试：`pytest -m "not integration"` 526 passed；前端 Vitest 7 passed；Playwright E2E 14 passed；`ruff check .`、`mypy kb`、`npm run lint/typecheck/build` 全绿。
 - CI 新增 `web` 与 `web-e2e` job；`docs/deployment.md` 增加前端构建、托管与网关身份契约。
 
 ## 三、本轮（2026-12-23）新增

@@ -42,3 +42,14 @@ def test_empty_query_or_documents():
     assert rank("", [("d1", "苹果")], limit=10) == []
     assert rank("苹果", [], limit=10) == []
     assert rank("苹果", [("d1", "苹果")], limit=0) == []
+
+
+def test_cjk_bigram_phrase_outweighs_scattered_characters():
+    docs = [
+        ("noise", "报销 报销 报销 报销人签字 日期"),
+        ("answer", "第十九条 报销时限：当月费用于次月十日前提交。"),
+    ]
+
+    ranked = rank("报销时限是多久？", docs, limit=10)
+
+    assert ranked[0][0] == "answer"
