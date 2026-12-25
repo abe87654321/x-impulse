@@ -164,14 +164,16 @@ export function DocumentsPage() {
           </Button>
           {canWrite ? (
             <>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t("console.documents.rerun")}
-                onClick={() => setRerunTarget(row)}
-              >
-                <RefreshCw className="size-3.5" aria-hidden />
-              </Button>
+              {sourceTypeById.get(row.source_id) !== "upload" ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("console.documents.rerun")}
+                  onClick={() => setRerunTarget(row)}
+                >
+                  <RefreshCw className="size-3.5" aria-hidden />
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="sm"
@@ -189,6 +191,9 @@ export function DocumentsPage() {
 
   const rows = documentsQuery.data ?? [];
   const hasNext = rows.length === limit;
+  const sourceTypeById = new Map(
+    (sourcesQuery.data ?? []).map((source) => [source.source_id, source.source_type]),
+  );
 
   return (
     <div>

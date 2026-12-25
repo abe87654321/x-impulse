@@ -79,6 +79,12 @@ export function errorMessage(error: unknown): string {
         : "请求过于频繁，请稍后重试。";
     }
     if (error.status === 0) return "网络连接失败，请检查服务是否可用。";
+    if (error.code === "rerun_unavailable") {
+      return "该文档不支持单篇重跑（仅连接器接入的文档可重跑；手动上传文档请编辑后重新上传）。";
+    }
+    if (error.code === "upload_unavailable") {
+      return "当前部署未启用文档上传功能。";
+    }
     return error.message || `请求失败（${error.status}）`;
   }
   return error instanceof Error ? error.message : "发生未知错误";
