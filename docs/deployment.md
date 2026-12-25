@@ -76,11 +76,16 @@ npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
 - 生产环境必须由网关/IdP 校验身份，并**先剥离客户端自带的** `x-principal-id`、`x-roles`、`x-tenant-id`、`x-actor-type`，再注入可信值；
 - 后端服务只监听内网/回环地址，不直接暴露给客户端，否则客户端可伪造身份头（I-10）；
 - 前端启动时调用 `GET /v1/me` 读取身份并据此展示用户/角色；缺失身份头返回 401；
-- 本地/非生产演示可用 `scripts/demo_identity_proxy.py`（仅绑定 `127.0.0.1`，禁止用于生产）：
+- 本地/非生产演示必须通过演示代理访问（直接访问后端 18090 没有身份头会得到 401）：
   ```bash
+  # 终端 1：后端只监听回环
+  KB_EMBEDDER=hashing .venv/bin/uvicorn scripts.demo_web_server:app --host 127.0.0.1 --port 18090
+
+  # 终端 2：演示身份代理（浏览器打开 http://127.0.0.1:18091/portal 或 /console）
   KB_DEMO_PRINCIPAL=alice KB_DEMO_ROLES=system_admin KB_DEMO_TENANT=default \
     .venv/bin/python scripts/demo_identity_proxy.py --backend http://127.0.0.1:18090 --port 18091
   ```
+  局域网演示（手机/其他电脑访问）可在代理上加 `--allow-lan` 显式暴露到 0.0.0.0，并放行防火墙端口；此时局域网内任何人都共享固定演示身份，**禁止用于生产或不可信网络**。后端仍只监听 127.0.0.1，不直接暴露。
 
 ### 前端相关 API 增量（向后兼容）
 - `GET /v1/me`：返回 `{principal_id, tenant_id, roles, channel}`；缺身份 401、缺租户 400。
