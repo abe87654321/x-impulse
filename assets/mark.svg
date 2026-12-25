@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" width="56" height="56" role="img" aria-label="x-impulse">
+  <title>x-impulse</title>
+  <defs>
+    <mask id="gap">
+      <rect width="56" height="56" fill="#fff"/>
+      <circle cx="28" cy="28" r="8.4" fill="#000"/>
+    </mask>
+  </defs>
+  <g mask="url(#gap)" stroke="#0F172A" stroke-width="9" stroke-linecap="round" fill="none">
+    <line x1="13.5" y1="13.5" x2="42.5" y2="42.5"/>
+    <line x1="42.5" y1="13.5" x2="13.5" y2="42.5"/>
+  </g>
+  <circle cx="28" cy="28" r="5.2" fill="#0891B2"/>
+</svg>
