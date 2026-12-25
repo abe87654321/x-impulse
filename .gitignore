@@ -19,3 +19,8 @@ web/dist/
 web/playwright-report/
 web/test-results/
 kb-rag-v*.tar.gz
+
+# 商务与内部决策材料 —— 不进版本控制（仓库为公开）
+business/
+.kb/decisions.md
+.coverage
