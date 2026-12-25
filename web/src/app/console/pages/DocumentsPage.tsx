@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, RefreshCw, ShieldOff } from "lucide-react";
+import { Eye, RefreshCw, ShieldOff, Upload } from "lucide-react";
 
 import { Button } from "../../../design-system/Button";
-import { Select } from "../../../design-system/Form";
-import { ConfirmDialog, Drawer } from "../../../design-system/Overlay";
+import { Field, Select } from "../../../design-system/Form";
+import { ConfirmDialog, Drawer, Modal } from "../../../design-system/Overlay";
 import {
   Card,
   ErrorState,
@@ -20,6 +20,7 @@ import {
   useDocuments,
   useMe,
   useSources,
+  useUploadDocument,
 } from "../../../lib/api/hooks";
 import { errorMessage } from "../../../lib/api/client";
 import type { DocumentSummary } from "../../../lib/api/types";
@@ -53,10 +54,69 @@ export function DocumentsPage() {
   const detailQuery = useDocument(selectedDocId);
   const [rerunTarget, setRerunTarget] = useState<DocumentSummary | null>(null);
   const [takedownTarget, setTakedownTarget] = useState<DocumentSummary | null>(null);
+  const uploadMutation = useUploadDocument();
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadSourceId, setUploadSourceId] = useState("");
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadError, setUploadError] = useState("");
+  const [uploading, setUploading] = useState(false);
 
   const canWrite = Boolean(
     me?.roles.some((role) => role === "knowledge_admin" || role === "system_admin"),
   );
+  const uploadSource = (sourcesQuery.data ?? []).find(
+    (item) => item.source_id === uploadSourceId,
+  );
+
+  const openUpload = () => {
+    setUploadSourceId(sourceId || sourcesQuery.data?.[0]?.source_id || "");
+    setUploadFiles([]);
+    setUploadError("");
+    setUploadOpen(true);
+  };
+
+  const startUpload = async () => {
+    if (!uploadSourceId) {
+      setUploadError(t("console.documents.uploadSource"));
+      return;
+    }
+    if (!uploadFiles.length) {
+      setUploadError(t("console.documents.uploadNoFiles"));
+      return;
+    }
+    setUploading(true);
+    setUploadError("");
+    let succeeded = 0;
+    const failures: string[] = [];
+    for (const file of uploadFiles) {
+      try {
+        const content = await file.text();
+        await uploadMutation.mutateAsync({
+          source_id: uploadSourceId,
+          filename: file.name,
+          content,
+          mime_type: file.type || undefined,
+        });
+        succeeded += 1;
+      } catch (error) {
+        failures.push(`${file.name}: ${errorMessage(error)}`);
+      }
+    }
+    setUploading(false);
+    if (succeeded > 0) {
+      toast.push(
+        t("console.documents.uploadSuccess", { count: succeeded }),
+        "success",
+      );
+      setPage(0);
+    }
+    if (failures.length) {
+      setUploadError(failures.join("\n"));
+    } else {
+      setUploadOpen(false);
+      setUploadFiles([]);
+    }
+  };
 
   const columns: Column<DocumentSummary>[] = [
     {
@@ -135,6 +195,14 @@ export function DocumentsPage() {
       <PageHeader
         title={t("console.documents.title")}
         subtitle={t("console.documents.subtitle")}
+        actions={
+          canWrite ? (
+            <Button onClick={openUpload}>
+              <Upload className="size-4" aria-hidden />
+              {t("console.documents.upload")}
+            </Button>
+          ) : null
+        }
       />
 
       <Card>
@@ -313,6 +381,93 @@ export function DocumentsPage() {
           </div>
         ) : null}
       </Drawer>
+
+      <Modal
+        open={uploadOpen}
+        title={t("console.documents.uploadTitle")}
+        onClose={() => {
+          if (!uploading) setUploadOpen(false);
+        }}
+        size="lg"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setUploadOpen(false)}
+              disabled={uploading}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void startUpload()} loading={uploading}>
+              <Upload className="size-4" aria-hidden />
+              {t("console.documents.uploadStart")}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field
+            label={t("console.documents.uploadSource")}
+            htmlFor="upload-source"
+            required
+          >
+            <Select
+              id="upload-source"
+              value={uploadSourceId}
+              onChange={(event) => setUploadSourceId(event.target.value)}
+            >
+              <option value="">—</option>
+              {(sourcesQuery.data ?? []).map((source) => (
+                <option key={source.source_id} value={source.source_id}>
+                  {source.display_name} ({source.source_id})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {uploadSource && !(uploadSource.authorization_basis ?? "").trim() ? (
+            <div className="rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning" role="alert">
+              {t("console.documents.uploadAuthWarning")}
+            </div>
+          ) : null}
+          <Field
+            label={t("console.documents.uploadFiles")}
+            htmlFor="upload-files"
+            required
+          >
+            <input
+              id="upload-files"
+              type="file"
+              multiple
+              accept=".txt,.md,.markdown,text/plain,text/markdown"
+              onChange={(event) =>
+                setUploadFiles(Array.from(event.target.files ?? []))
+              }
+              className="block w-full cursor-pointer text-sm text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-sm file:text-ink hover:file:bg-surface-muted"
+            />
+          </Field>
+          <p className="text-xs text-muted">{t("console.documents.uploadHint")}</p>
+          {uploadFiles.length ? (
+            <ul className="space-y-1 rounded-md border border-border bg-surface-muted/40 p-3 text-xs">
+              {uploadFiles.map((file) => (
+                <li key={`${file.name}-${file.size}`} className="flex justify-between gap-2">
+                  <span className="truncate">{file.name}</span>
+                  <span className="shrink-0 text-muted">
+                    {Math.max(1, Math.ceil(file.size / 1024))} KB
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {uploadError ? (
+            <div
+              className="whitespace-pre-wrap rounded-md border border-danger/20 bg-danger-subtle px-3 py-2 text-sm text-danger"
+              role="alert"
+            >
+              {uploadError}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(rerunTarget)}

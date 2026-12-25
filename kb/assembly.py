@@ -105,6 +105,7 @@ from kb.governance.vector_health import (
 from kb.identity.repository import DEFAULT_TENANT
 from kb.indexing.document_admin import DocumentAdminService
 from kb.indexing.document_rerun import SingleDocumentRerunner
+from kb.indexing.document_upload import DocumentUploadService
 from kb.indexing.embedding import build_embedder_from_env
 from kb.indexing.raw_store import RawObjectStore, build_raw_store_from_env
 from kb.indexing.store import PostgresDocumentStore
@@ -113,6 +114,7 @@ from kb.indexing.vector_store import (
     QdrantVectorStore,
     VectorStore,
 )
+from kb.ingestion.source_authorization import PostgresSourceAuthorizationChecker
 from kb.ingestion.source_registry import PostgresSourceRegistry
 from kb.retrieval.cache import build_query_cache_from_env
 from kb.retrieval.models import RetrievalConfig
@@ -250,9 +252,19 @@ def build_admin_app_from_env(
         collection=env.get("KB_COLLECTION") or "kb_chunks",
         rerunner=document_rerunner,
     )
+    upload = DocumentUploadService(
+        resolved_dsn,
+        vector_store=build_vector_store_from_env(env),
+        embedder=(build_embedder_from_env(env) if env.get("KB_EMBEDDER", "").strip() else None),
+        collection=env.get("KB_COLLECTION") or "kb_chunks",
+        authorization=PostgresSourceAuthorizationChecker(resolved_dsn),
+        raw_store=build_raw_store_from_env(env),
+        audit=audit_store,
+    )
     return create_admin_app(
         sources=cast(SourceRegistryLike, PostgresSourceRegistry(resolved_dsn)),
         documents=documents,
+        upload=upload,
         backup=BackupSettingsService(settings_store, audit=audit_store),
         retrieval=RetrievalSettingsService(settings_store),
         content_safety=ContentSafetyService(settings_store),

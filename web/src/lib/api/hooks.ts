@@ -11,6 +11,7 @@ import type {
   Me,
   MonitorSnapshot,
   SourceRecord,
+  UploadResult,
   UsageReport,
 } from "./types";
 
@@ -187,6 +188,24 @@ export function useDocumentMutations() {
     },
   });
   return { rerun, takedown };
+}
+
+export function useUploadDocument() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      source_id: string;
+      filename: string;
+      content: string;
+      mime_type?: string;
+    }) =>
+      apiFetch<{ upload: UploadResult }>("/admin/documents/upload", {
+        method: "POST",
+        body: jsonBody(input),
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["admin", "documents"] }),
+  });
 }
 
 export function useFeedbackList(filters: { status?: string; rating?: string }) {

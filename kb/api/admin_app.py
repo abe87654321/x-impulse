@@ -16,7 +16,11 @@ from kb.api.admin_conflicts import create_admin_conflicts_app
 from kb.api.admin_content_safety import create_admin_content_safety_app
 from kb.api.admin_curated_qa import create_admin_curated_qa_app
 from kb.api.admin_deletion import create_admin_deletion_app
-from kb.api.admin_documents import DocumentAdminLike, create_admin_documents_app
+from kb.api.admin_documents import (
+    DocumentAdminLike,
+    DocumentUploadLike,
+    create_admin_documents_app,
+)
 from kb.api.admin_eval import create_admin_eval_app
 from kb.api.admin_explain import create_admin_explain_app
 from kb.api.admin_feedback import create_admin_feedback_app
@@ -141,6 +145,7 @@ def create_admin_app(
     *,
     sources: SourceRegistryLike | None = None,
     documents: DocumentAdminLike | None = None,
+    upload: DocumentUploadLike | None = None,
     backup: BackupSettingsService | None = None,
     retrieval: RetrievalSettingsService | None = None,
     content_safety: ContentSafetyService | None = None,
@@ -170,7 +175,7 @@ def create_admin_app(
     if sources is not None:
         apps["sources"] = create_admin_sources_app(sources)
     if documents is not None:
-        apps["documents"] = create_admin_documents_app(documents)
+        apps["documents"] = create_admin_documents_app(documents, upload=upload)
     if backup is not None:
         apps["backup"] = create_admin_settings_app(backup)
     if retrieval is not None:
@@ -216,9 +221,7 @@ def create_admin_app(
     if review is not None:
         apps["review"] = create_admin_review_app(review)
     if resource_isolation is not None:
-        apps["resource_isolation"] = create_admin_resource_isolation_app(
-            resource_isolation
-        )
+        apps["resource_isolation"] = create_admin_resource_isolation_app(resource_isolation)
     return compose_admin_apps(apps)
 
 

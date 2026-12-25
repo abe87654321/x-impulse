@@ -93,6 +93,24 @@ test.describe("console", () => {
     });
   });
 
+  test("documents page uploads a markdown file to a source", async ({ page }) => {
+    await page.goto("/console/documents");
+    await expect(page.getByRole("heading", { name: "文档管理" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByRole("button", { name: "上传文档" }).click();
+    await page.getByLabel(/归属知识源/).selectOption("src_demo");
+    await page.locator("#upload-files").setInputFiles({
+      name: "上传测试.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# 上传测试\n\n上传文档内容。\n"),
+    });
+    await page.getByRole("button", { name: "开始上传" }).click();
+    await expect(page.getByText("上传测试.md").first()).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+
   test("console is usable on a mobile viewport without horizontal overflow", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/console");

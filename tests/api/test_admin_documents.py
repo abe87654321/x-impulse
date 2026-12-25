@@ -14,6 +14,7 @@ from kb.indexing.document_admin import (
     RerunFailedError,
     RerunUnavailableError,
 )
+from kb.indexing.document_upload import DocumentUploadError, UploadResult
 
 
 def _summary(doc_id: str, *, status: str = "indexed") -> DocumentSummary:
@@ -87,9 +88,7 @@ class _FakeAdmin:
         del tenant_id
         if doc_id not in self.docs:
             raise DocumentNotFoundError(doc_id)
-        return DocumentRerunResult(
-            document=self.docs[doc_id], reindex_status="indexed"
-        )
+        return DocumentRerunResult(document=self.docs[doc_id], reindex_status="indexed")
 
 
 class _UnavailableRerunAdmin(_FakeAdmin):
@@ -167,16 +166,12 @@ async def test_admin_documents_list_detail_and_takedown():
 
 async def test_admin_documents_rerun_route_and_errors():
     app = create_admin_documents_app(_FakeAdmin())
-    status, payload = await _call(
-        app, "POST", "/admin/documents/doc_1/rerun", headers=_headers()
-    )
+    status, payload = await _call(app, "POST", "/admin/documents/doc_1/rerun", headers=_headers())
     assert status == 200
     assert payload["rerun"]["status"] == "indexed"
     assert payload["document"]["doc_id"] == "doc_1"
 
-    status, _ = await _call(
-        app, "POST", "/admin/documents/missing/rerun", headers=_headers()
-    )
+    status, _ = await _call(app, "POST", "/admin/documents/missing/rerun", headers=_headers())
     assert status == 404
 
     status, payload = await _call(
@@ -215,3 +210,61 @@ async def test_admin_documents_auth_and_agent_restrictions():
     )
     assert status == 403
     assert payload["error"] == "agent_execution_forbidden"
+
+
+class _FakeUpload:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, str, str | None]] = []
+        self.error: Exception | None = None
+
+    async def upload_document(self, tenant_id, source_id, filename, content, *, mime_type=None):  # noqa: ANN001, ANN201
+        self.calls.append((tenant_id, source_id, filename, content, mime_type))
+        if self.error is not None:
+            raise self.error
+        return UploadResult(doc_id="doc_upload", status="indexed", created=True)
+
+
+async def test_admin_documents_upload_endpoint():
+    upload = _FakeUpload()
+    app = create_admin_documents_app(_FakeAdmin(), upload=upload)
+    body = json.dumps({"source_id": "src_1", "filename": "制度.md", "content": "# 制度"}).encode()
+
+    status, payload = await _call(
+        app, "POST", "/admin/documents/upload", headers=_headers(), body=body
+    )
+    assert status == 200
+    assert payload["upload"] == {
+        "doc_id": "doc_upload",
+        "status": "indexed",
+        "created": True,
+        "error": None,
+    }
+    assert upload.calls == [("t1", "src_1", "制度.md", "# 制度", None)]
+
+    upload.error = DocumentUploadError("知识源未登记授权依据")
+    status, payload = await _call(
+        app, "POST", "/admin/documents/upload", headers=_headers(), body=body
+    )
+    assert status == 400
+    assert payload["error"] == "upload_failed"
+    assert "授权依据" in payload["message"]
+
+    status, payload = await _call(
+        app,
+        "POST",
+        "/admin/documents/upload",
+        headers=_headers(),
+        body=b"{}",
+    )
+    assert status == 400
+    assert payload["error"] == "invalid_request"
+
+    status, payload = await _call(
+        create_admin_documents_app(_FakeAdmin()),
+        "POST",
+        "/admin/documents/upload",
+        headers=_headers(),
+        body=body,
+    )
+    assert status == 503
+    assert payload["error"] == "upload_unavailable"

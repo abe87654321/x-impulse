@@ -49,7 +49,7 @@ npm run typecheck
 npm run test
 npm run build
 ```
-当前基线：mypy 145 文件 0 error；单元 518 passed + 集成 70 passed；前端 Vitest 与 Playwright E2E 通过。
+当前基线：mypy 145 文件 0 error；单元 519 passed + 集成 70 passed；前端 Vitest 与 Playwright E2E 通过。
 
 ## 4. 前端构建与托管（Phase 0/1）
 
@@ -91,6 +91,7 @@ npm run build      # 产出 web/dist（index.html、sidebar.html、assets/）
 - `GET /v1/me`：返回 `{principal_id, tenant_id, roles, channel}`；缺身份 401、缺租户 400。
 - `GET /v1/history` 返回项新增 `session_id`（用于会话导出链接）。
 - `/v1/ask` 与 `/v1/ask/stream` 支持可选 `lang: "zh" | "en"`：拒答文案与 OpenAI 兼容生成 prompt 语言提示随语言切换；抽取式生成器不翻译知识库原文。
+- `POST /admin/documents/upload`（管理面，写角色）：JSON `{source_id, filename, content, mime_type?}`；当前支持 `.txt/.md/.markdown` UTF-8 文本，单文件 ≤ 2 MB；知识源必须已登记 `authorization_basis`（FR-14-05），文档受众固定 `internal_only`（I-8）。
 
 ## 5. 浏览器 E2E
 

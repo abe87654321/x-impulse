@@ -8,9 +8,9 @@
 
 | 项 | 现状 |
 | --- | --- |
-| 单元测试 | `518 passed, 2 skipped`（无需数据库） |
+| 单元测试 | `519 passed, 2 skipped`（无需数据库） |
 | 集成测试 | `70 passed`（需要 `make up`：PostgreSQL 17.12 + Qdrant） |
-| 前端 | `web/`（React + TS + Vite + Tailwind + 自建设计系统）：员工门户、管理后台 P0、坐席侧边栏；Vitest 7 + Playwright E2E 13 |
+| 前端 | `web/`（React + TS + Vite + Tailwind + 自建设计系统）：员工门户、管理后台 P0、坐席侧边栏；Vitest 7 + Playwright E2E 14 |
 | 数据库 | 36 张表（`schema.sql` + 迁移 `0002_service_settings.sql`、`0003_query_cache.sql`、`0004_feedback_workflow.sql`、`0005_eval_runs.sql`、`0006_source_authorization.sql`、`0007_human_intervention.sql`、`0008_query_traces.sql`、`0009_online_review.sql`、`0010_user_favorites.sql`） |
 | 覆盖率 | 组合覆盖率 **88%**（单测 + 集成；`coverage>=7.4` 已入 dev 依赖） |
 | 类型 / Lint | `mypy kb` 144 文件 0 error；`ruff check .` 全绿 |
@@ -73,11 +73,12 @@
 
 - 独立前端工程 `web/`：React 19 + TypeScript + Vite + Tailwind v4 + 自建设计系统（Button/Form/Card/StatusPill/DataTable/Modal/Drawer/Toast/Empty/Error/Skeleton）。
 - 员工门户 `/portal`：流式问答（SSE）、逐句引用卡片、拒答/429/401/错误态、历史、收藏、反馈、会话导出、中英切换、响应式。
-- 管理后台 `/console`：统一布局与角色感知导航；概览、知识源管理（CRUD/下架）、文档管理（详情/chunks/重跑/屏蔽）、反馈处理（分配/解决/wontfix）、用量分析（筛选/KPI/图表）、系统监控（健康/队列/延迟/CPU/GPU，30s 自动刷新）。
+- 管理后台 `/console`：统一布局与角色感知导航；概览、知识源管理（CRUD/下架）、文档管理（上传/详情/chunks/重跑/屏蔽）、反馈处理（分配/解决/wontfix）、用量分析（筛选/KPI/图表）、系统监控（健康/队列/延迟/CPU/GPU，30s 自动刷新）。
 - 坐席侧边栏 `/embed/sidebar`：独立轻量入口，流式回答与引用。
 - 后端最小配套：`GET /v1/me`、`kb/api/frontend.py` 静态托管/SPA 回退/组合层、`/v1/history` 增加 `session_id`、可选 `lang` 答案语言支持、`scripts/demo_web_server.py`、`scripts/demo_identity_proxy.py`、`deploy/nginx/demo.conf`。
+- 手动上传文档（FR-01-07）：`POST /admin/documents/upload`（txt/md/markdown，≤2MB，绑定已有知识源且要求已登记授权依据；复用解析/规范化/切分/索引流水线），文档管理页新增「上传文档」入口。
 - 修复流式引用绑定 bug：引用标记被逐字 token 拆成 `[` / `1` / `]` 时丢句导致误拒答（`kb/generation/citations.py` + 回归测试）。
-- 测试：`pytest -m "not integration"` 518 passed；前端 Vitest 7 passed；Playwright E2E 13 passed；`ruff check .`、`mypy kb`、`npm run lint/typecheck/build` 全绿。
+- 测试：`pytest -m "not integration"` 519 passed；前端 Vitest 7 passed；Playwright E2E 14 passed；`ruff check .`、`mypy kb`、`npm run lint/typecheck/build` 全绿。
 - CI 新增 `web` 与 `web-e2e` job；`docs/deployment.md` 增加前端构建、托管与网关身份契约。
 
 ## 三、本轮（2026-12-23）新增

@@ -1,6 +1,7 @@
 """管理面文档 API —— FR-08-02 / FR-08-03。
 
 - GET  /admin/documents                  浏览文档（source_id / status / limit / offset）
+- POST /admin/documents/upload           手动上传 txt/md 文档入库（FR-01-07）
 - GET  /admin/documents/{doc_id}         查看文档与 chunk 解析结果
 - POST /admin/documents/{doc_id}/takedown 一键屏蔽单篇文档
 - POST /admin/sources/{source_id}/takedown 一键屏蔽整个知识源下的文档
@@ -31,6 +32,7 @@ from kb.indexing.document_admin import (
     RerunUnavailableError,
 )
 from kb.indexing.document_rerun import SourceDocumentNotFoundError
+from kb.indexing.document_upload import DocumentUploadError, UploadResult
 
 Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -67,9 +69,22 @@ class DocumentAdminLike(Protocol):
     async def rerun_document(self, tenant_id: str, doc_id: str) -> DocumentRerunResult: ...
 
 
+class DocumentUploadLike(Protocol):
+    async def upload_document(
+        self,
+        tenant_id: str,
+        source_id: str,
+        filename: str,
+        content: str,
+        *,
+        mime_type: str | None = None,
+    ) -> UploadResult: ...
+
+
 def create_admin_documents_app(
     admin: DocumentAdminLike,
     *,
+    upload: DocumentUploadLike | None = None,
     writers: frozenset[str] = DEFAULT_DOCUMENT_WRITERS,
     readers: frozenset[str] = DEFAULT_DOCUMENT_READERS,
 ) -> ASGIApp:
@@ -122,6 +137,38 @@ def create_admin_documents_app(
                     offset=offset,
                 )
                 await _json(send, 200, {"documents": [doc.to_dict() for doc in docs]})
+                return
+            if method == "POST" and path == "/admin/documents/upload":
+                if upload is None:
+                    await _json(send, 503, {"error": "upload_unavailable"})
+                    return
+                body = await _read_body(receive)
+                source_id = str(body.get("source_id") or "").strip()
+                filename = str(body.get("filename") or "").strip()
+                content = body.get("content")
+                raw_mime = body.get("mime_type")
+                if not source_id or not filename or not isinstance(content, str):
+                    await _json(
+                        send,
+                        400,
+                        {
+                            "error": "invalid_request",
+                            "message": "source_id / filename / content 必填",
+                        },
+                    )
+                    return
+                try:
+                    upload_result = await upload.upload_document(
+                        tenant_id,
+                        source_id,
+                        filename,
+                        content,
+                        mime_type=raw_mime if isinstance(raw_mime, str) else None,
+                    )
+                except DocumentUploadError as exc:
+                    await _json(send, 400, {"error": "upload_failed", "message": str(exc)})
+                    return
+                await _json(send, 200, {"upload": upload_result.to_dict()})
                 return
             if (
                 method == "POST"
@@ -198,6 +245,20 @@ def _int_param(query: Mapping[str, list[str]], key: str, default: int) -> int:
         return int(raw)
     except ValueError as exc:
         raise ValueError(f"{key} 必须是整数") from exc
+
+
+async def _read_body(receive: Receive) -> dict[str, Any]:
+    chunks: list[bytes] = []
+    while True:
+        message = await receive()
+        if message["type"] == "http.request":
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+    payload = json.loads(b"".join(chunks) or b"{}")
+    if not isinstance(payload, dict):
+        raise ValueError("body must be object")
+    return payload
 
 
 async def _json(send: Send, status: int, payload: Mapping[str, object]) -> None:

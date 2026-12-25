@@ -111,6 +111,13 @@ export interface DocumentDetail extends DocumentSummary {
   chunks: DocumentChunk[];
 }
 
+export interface UploadResult {
+  doc_id: string;
+  status: string;
+  created: boolean;
+  error: string | null;
+}
+
 export interface FeedbackRecord {
   feedback_id: string;
   tenant_id: string;

@@ -488,6 +488,7 @@ export function SourcesPage() {
             <Field
               label={t("console.sources.authorizationBasis")}
               htmlFor="authorization-basis"
+              hint={t("console.sources.authorizationBasisHint")}
             >
               <Textarea
                 id="authorization-basis"
